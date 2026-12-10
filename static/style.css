@@ -371,6 +371,55 @@ main {
     vertical-align: middle;
 }
 
+/* ===== MEDICATIONS PAGE ===== */
+.med-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 0 1vw;
+}
+
+.med-input {
+    width: 100%;
+    padding: 8px 12px;
+    border: 2px solid #1b766c;
+    border-radius: 10px;
+    font-size: 14px;
+    font-family: inherit;
+    box-sizing: border-box;
+    background-color: #fafafa;
+}
+
+.optional-note {
+    font-weight: normal;
+    opacity: 0.8;
+}
+
+.med-help {
+    font-size: 0.9em;
+    margin-bottom: 1vh;
+}
+
+.stop-btn {
+    background-color: #6b7c85;
+    color: #fafafa;
+    border: none;
+    width: 70px;
+    padding: 5px 0;
+    text-align: center;
+    border-radius: 8px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.stop-btn:hover {
+    background-color: #55636b;
+}
+
+.action-cell .stop-btn {
+    margin-right: 4px;
+}
+
 .action-cell .edit-btn,
 .action-cell form {
     display: inline-block;
@@ -467,6 +516,24 @@ main {
 
 .no-conditions-note a {
     color: #f5f2ec;
+}
+
+/* The edit form sits on a light background, so the light link colour would disappear */
+.inline-edit-form .no-conditions-note a {
+    color: #1b766c;
+}
+
+/* "Show my other medications" on the flare up form */
+.other-meds {
+    margin-top: 0.6vh;
+}
+
+.other-meds summary {
+    cursor: pointer;
+    font-size: 13px;
+    text-decoration: underline;
+    opacity: 0.9;
+    margin-bottom: 0.6vh;
 }
 
 /* log */

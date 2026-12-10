@@ -29,6 +29,7 @@
                 <a class="notactive_page" href="/">Home</a>
                 {% if session.get('user_id') %}
                 <a class="notactive_page" href="conditions">Conditions</a>
+                <a class="notactive_page" href="medications">Medications</a>
                 <a class="active_page" href="log">Log</a>
                 <a class="notactive_page" href="checkin">Check-In</a>
                 <a class="notactive_page" href="summary">Summary</a>
@@ -51,6 +52,47 @@
             </div>
         </div>
     </header>
+
+    {# Medication checkboxes for a flare up. As-needed medications (and any already linked) show first;
+       the user's other current medications are tucked behind "Show my other medications". #}
+    {% macro med_checkboxes(selected_ids=[]) %}
+    <div class="log-form-group">
+        <label>Medications taken for this flare up <span class="optional-note">(optional)</span></label>
+        {% if user_meds %}
+        {% set main_meds = user_meds | selectattr('id', 'in', selected_ids) | list
+                         + user_meds | rejectattr('id', 'in', selected_ids) | selectattr('is_active') | selectattr('as_needed') | list %}
+        {% set other_meds = user_meds | rejectattr('id', 'in', selected_ids) | selectattr('is_active') | rejectattr('as_needed') | list %}
+        {% if main_meds %}
+        <div class="condition-checkboxes">
+            {% for m in main_meds | sort(attribute='name') %}
+            <label class="condition-checkbox-label">
+                <input type="checkbox" name="medication_ids" value="{{ m.id }}" {% if m.id in selected_ids %}checked{% endif %}>
+                {{ m.name }}{% if m.dose %} <span class="optional-note">({{ m.dose }})</span>{% endif %}
+                {% if not m.is_active %}<span class="optional-note">(stopped)</span>{% endif %}
+            </label>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="no-conditions-note">No as-needed medications yet. Set a medication's "How Often" to "As needed" on the <a href="/medications">Medications</a> page to list it here.</p>
+        {% endif %}
+        {% if other_meds %}
+        <details class="other-meds">
+            <summary>Show my other medications</summary>
+            <div class="condition-checkboxes">
+                {% for m in other_meds %}
+                <label class="condition-checkbox-label">
+                    <input type="checkbox" name="medication_ids" value="{{ m.id }}">
+                    {{ m.name }}{% if m.dose %} <span class="optional-note">({{ m.dose }})</span>{% endif %}
+                </label>
+                {% endfor %}
+            </div>
+        </details>
+        {% endif %}
+        {% else %}
+        <p class="no-conditions-note">No medications added yet. <a href="/medications">Add medications</a> to record what you took.</p>
+        {% endif %}
+    </div>
+    {% endmacro %}
 
     <main>
         <section>
@@ -83,6 +125,7 @@
                     <label for="flare_up_end">Flare Up Ended</label>
                     <input type="datetime-local" id="flare_up_end" name="flare_up_end">
                 </div>
+                {{ med_checkboxes() }}
                 <div class="log-form-group">
                     <textarea placeholder="(optional) Any information about the flare up" id="flareup_information" name="flareup_information"></textarea>
                 </div>
@@ -99,6 +142,7 @@
                 <thead>
                     <tr>
                         <th>Conditions</th>
+                        <th>Medications Taken</th>
                         <th>Start Time</th>
                         <th>End Time</th>
                         <th>Notes</th>
@@ -106,9 +150,10 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% for id, begin_time, end_time, comment, condition_names, condition_ids in user_logs %}
+                    {% for id, begin_time, end_time, comment, condition_names, condition_ids, med_names, med_ids in user_logs %}
                     <tr>
                         <td>{{ condition_names | join(', ') if condition_names else '-' }}</td>
+                        <td>{{ med_names | join(', ') if med_names else '-' }}</td>
                         <td><span class="datetime" data-time="{{ begin_time }}">{{ begin_time }}</span></td>
                         <td><span class="datetime" data-time="{{ end_time }}">{{ end_time }}</span></td>
                         <td>{{ comment if comment else '-' }}</td>
@@ -120,7 +165,7 @@
                         </td>
                     </tr>
                     <tr id="edit-flareup-{{ id }}" style="display:none">
-                        <td colspan="5">
+                        <td colspan="6">
                             <form method="POST" action="/edit_flareup/{{ id }}" class="inline-edit-form">
                                 <div class="log-form-group">
                                     <label>Conditions</label>
@@ -143,6 +188,7 @@
                                     <label>Flare Up Ended</label>
                                     <input type="datetime-local" name="flare_up_end" value="{{ end_time }}">
                                 </div>
+                                {{ med_checkboxes(med_ids) }}
                                 <div class="log-form-group">
                                     <textarea name="flareup_information" class="trigger-input" placeholder="Notes...">{{ comment }}</textarea>
                                 </div>

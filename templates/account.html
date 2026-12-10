@@ -29,6 +29,7 @@
                 <a class="notactive_page" href="/">Home</a>
                 {% if session.get('user_id') %}
                 <a class="notactive_page" href="conditions">Conditions</a>
+                <a class="notactive_page" href="medications">Medications</a>
                 <a class="notactive_page" href="log">Log</a>
                 <a class="notactive_page" href="checkin">Check-In</a>
                 <a class="notactive_page" href="summary">Summary</a>
@@ -62,6 +63,7 @@
                 <p><strong>First Name:</strong> {{ user_info.first_name }}</p>
                 <p><strong>Last Name:</strong> {{ user_info.last_name }}</p>
                 <p><strong>Email:</strong> {{ user_info.email }}</p>
+                <p><strong>Date of Birth:</strong> {{ user_info.date_of_birth_display or 'Not set' }}</p>
             </div>
 
             <div id="account-edit" style="display: none;" class="inline-edit-form">
@@ -75,8 +77,12 @@
                         <input type="text" id="last_name" name="last_name" value="{{ user_info.last_name }}" class="auth-input" required>
                     </div>
                     <div class="log-form-group">
-                        <label for="email">Email</label>
-                        <input type="email" id="email" name="email" value="{{ user_info.email }}" class="auth-input" required>
+                        <label for="email">Email <span style="font-weight: normal; opacity: 0.8;">(used to sign in, can't be changed)</span></label>
+                        <input type="email" id="email" value="{{ user_info.email }}" class="auth-input" disabled>
+                    </div>
+                    <div class="log-form-group">
+                        <label for="date_of_birth">Date of Birth <span style="font-weight: normal; opacity: 0.8;">(optional)</span></label>
+                        <input type="date" id="date_of_birth" name="date_of_birth" value="{{ user_info.date_of_birth }}" min="1900-01-01" max="{{ today }}" class="auth-input">
                     </div>
                     <div class="log-form-group">
                         <label for="new_password">New Password <span style="font-weight: normal; opacity: 0.8;">(optional — leave blank to keep current)</span></label>

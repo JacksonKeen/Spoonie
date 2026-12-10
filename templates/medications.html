@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Spoonie</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="icon" type="image/png" href="/static/images/icon_logo.png">
+</head>
+<body class="index_page">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="flash-container">
+        {% for category, message in messages %}
+        <div class="flash-message flash-{{ category }}">
+            {{ message }}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
+    <header>
+        <nav>
+            <a href="/"><img src="/static/images/spoonielogo.png" alt="Spoonie" class="websitelogo" height="80"></a>
+        </nav>
+
+        <div class="topnav">
+            <div class="nav-left">
+                <a class="notactive_page" href="/">Home</a>
+                {% if session.get('user_id') %}
+                <a class="notactive_page" href="conditions">Conditions</a>
+                <a class="active_page" href="medications">Medications</a>
+                <a class="notactive_page" href="log">Log</a>
+                <a class="notactive_page" href="checkin">Check-In</a>
+                <a class="notactive_page" href="summary">Summary</a>
+                <a class="notactive_page" href="contact">Contact</a>
+                {% endif %}
+            </div>
+            <div class="nav-right">
+                {% if session.get('user_id') %}
+                <div class="dropdown">
+                    <span class="dropdown-toggle">Account</span>
+                    <div class="dropdown-menu">
+                        <a href="/account">My Account</a>
+                        <a href="/signout">Sign Out</a>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </header>
+
+    {# Shared form fields for adding and editing a medication #}
+    {% macro med_fields(prefix, med=None) %}
+    <div class="med-form-grid">
+        <div class="log-form-group">
+            <label for="{{ prefix }}-name">Medication Name</label>
+            <input type="text" id="{{ prefix }}-name" name="name" maxlength="100" required
+                   placeholder="e.g. Ibuprofen" value="{{ med.name if med else '' }}" class="med-input">
+        </div>
+        <div class="log-form-group">
+            <label for="{{ prefix }}-dose">Dose <span class="optional-note">(optional)</span></label>
+            <input type="text" id="{{ prefix }}-dose" name="dose" maxlength="50"
+                   placeholder="e.g. 200mg, 2 tablets" value="{{ med.dose if med else '' }}" class="med-input">
+        </div>
+        <div class="log-form-group">
+            <label for="{{ prefix }}-frequency">How Often</label>
+            <select id="{{ prefix }}-frequency" name="frequency" class="med-input" required>
+                <option value="" disabled {% if not (med and med.frequency) %}selected{% endif %}>Choose…</option>
+                {% for f in frequencies %}
+                <option value="{{ f }}" {% if med and med.frequency == f %}selected{% endif %}>{{ f }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="log-form-group">
+            <label for="{{ prefix }}-condition">For Condition <span class="optional-note">(optional)</span></label>
+            <select id="{{ prefix }}-condition" name="condition_id" class="med-input">
+                <option value="">None / not sure</option>
+                {% for cid, cname in user_conditions %}
+                <option value="{{ cid }}" {% if med and med.condition_id == cid %}selected{% endif %}>{{ cname }}</option>
+                {% endfor %}
+            </select>
+        </div>
+    </div>
+    <div class="log-form-group">
+        <label for="{{ prefix }}-notes">Notes <span class="optional-note">(optional)</span></label>
+        <textarea id="{{ prefix }}-notes" name="notes" maxlength="1000" class="trigger-input"
+                  placeholder="e.g. take with food, side effects, prescribed by...">{{ med.notes if med else '' }}</textarea>
+    </div>
+    {% endmacro %}
+
+    {# A table of medications (used for both current and stopped) #}
+    {% macro med_table(meds) %}
+    <table class="summary-table">
+        <thead>
+            <tr>
+                <th>Medication</th>
+                <th>Dose</th>
+                <th>How Often</th>
+                <th>For Condition</th>
+                <th>Notes</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for med in meds %}
+            <tr>
+                <td>{{ med.name }}</td>
+                <td>{{ med.dose or '-' }}</td>
+                <td>{{ med.frequency or 'Not set' }}</td>
+                <td>{{ med.condition_name or '-' }}</td>
+                <td>{{ med.notes or '-' }}</td>
+                <td class="action-cell">
+                    <button type="button" class="edit-btn" onclick="toggleEditMed({{ med.id }})">Edit</button>
+                    <form action="/toggle_medication/{{ med.id }}" method="POST" style="display:inline">
+                        <button type="submit" class="stop-btn">{{ 'Stop' if med.is_active else 'Restart' }}</button>
+                    </form>
+                    <form action="/delete_medication/{{ med.id }}" method="POST" style="display:inline"
+                          onsubmit='return confirm({{ ("Delete " ~ med.name ~ "? This can’t be undone. If you just no longer take it, use Stop instead.")|tojson }});'>
+                        <button type="submit" class="delete-btn">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            <tr id="edit-med-{{ med.id }}" style="display:none">
+                <td colspan="6">
+                    <form action="/edit_medication/{{ med.id }}" method="POST" class="inline-edit-form">
+                        {{ med_fields('edit-' ~ med.id, med) }}
+                        <div class="inline-edit-actions">
+                            <button type="submit" class="add-condition-btn">Save</button>
+                            <button type="button" class="delete-btn" onclick="toggleEditMed({{ med.id }})">Cancel</button>
+                        </div>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endmacro %}
+
+    <main>
+        <section>
+            <h2 class="topPageHeadings">Medications</h2>
+
+            <div class="add_condition">
+                <h3>Add a Medication</h3>
+                <form method="post" action="/medications">
+                    {{ med_fields('add') }}
+                    <button type="submit" class="add-condition-btn">Add Medication</button>
+                </form>
+            </div>
+
+            <div class="summary-section">
+                <h3>Regular Medications</h3>
+                <p class="med-help">Medications you take on a schedule, such as daily, weekly or monthly.</p>
+                {% if regular_meds %}
+                {{ med_table(regular_meds) }}
+                {% else %}
+                <p class="no-data">No regular medications added yet.</p>
+                {% endif %}
+            </div>
+
+            <div class="summary-section">
+                <h3>As-Needed / Flare-Up Medications</h3>
+                <p class="med-help">Medications you take only when you need them, such as during a flare-up. Set "How Often" to "As needed" to put a medication here.</p>
+                {% if as_needed_meds %}
+                {{ med_table(as_needed_meds) }}
+                {% else %}
+                <p class="no-data">No as-needed medications added yet.</p>
+                {% endif %}
+            </div>
+
+            {% if stopped_meds %}
+            <div class="summary-section">
+                <h3>Stopped Medications</h3>
+                <p class="med-help">Medications you no longer take. Press Restart if you start taking one again.</p>
+                {{ med_table(stopped_meds) }}
+            </div>
+            {% endif %}
+        </section>
+    </main>
+
+    <footer>
+        <p>&copy; 2026 Spoonie. All rights reserved.</p>
+    </footer>
+
+    <script>
+        function toggleEditMed(id) {
+            const row = document.getElementById('edit-med-' + id);
+            row.style.display = row.style.display === 'none' ? '' : 'none';
+        }
+    </script>
+    <script>
+        setTimeout(function() {
+            document.querySelectorAll('.flash-message').forEach(function(el) {
+                el.style.transition = 'opacity 0.5s ease';
+                el.style.opacity = '0';
+                setTimeout(function() { el.remove(); }, 500);
+            });
+        }, 4000);
+    </script>
+</body>
+</html>

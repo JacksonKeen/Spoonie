@@ -183,9 +183,9 @@ def init_databases():
     except sqlite3.OperationalError:
         pass
 
-    # Migrate: drop date_of_birth if it exists
+    # Migrate: add optional date_of_birth column (stored as YYYY-MM-DD)
     try:
-        cursor.execute('ALTER TABLE users DROP COLUMN date_of_birth')
+        cursor.execute('ALTER TABLE users ADD COLUMN date_of_birth TEXT NULL')
     except sqlite3.OperationalError:
         pass
 
@@ -223,6 +223,30 @@ def init_databases():
         FOREIGN KEY (condition_id) REFERENCES conditions(id)
     )''')
 
+    # Junction table linking flare ups to medications taken for them
+    cursor.execute('''CREATE TABLE IF NOT EXISTS flare_up_medications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        flare_up_id INTEGER NOT NULL,
+        medication_id INTEGER NOT NULL,
+        FOREIGN KEY (flare_up_id) REFERENCES flare_ups(id),
+        FOREIGN KEY (medication_id) REFERENCES medications(id)
+    )''')
+
+    # Medications table
+    cursor.execute('''CREATE TABLE IF NOT EXISTS medications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        dose TEXT NULL,
+        frequency TEXT NULL,
+        condition_id INTEGER NULL,
+        notes TEXT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id),
+        FOREIGN KEY (condition_id) REFERENCES conditions(id)
+    )''')
+
     # Contact page content table
     cursor.execute('''CREATE TABLE IF NOT EXISTS contact_content (
         key TEXT PRIMARY KEY,
@@ -254,6 +278,16 @@ def get_user_conn():
 def is_valid_email(email):
     pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
     return isinstance(email, str) and re.match(pattern, email)
+
+def parse_date_of_birth(value):
+    """Return the date of birth as 'YYYY-MM-DD', or None if it isn't a valid past date."""
+    try:
+        dob = date.fromisoformat((value or '').strip())
+    except ValueError:
+        return None
+    if dob > date.today() or dob.year < 1900:
+        return None
+    return dob.isoformat()
 
 def get_password_error(password):
     if not isinstance(password, str):
@@ -290,10 +324,54 @@ def index():
 
 
 # _____________________ Log page _______________________
+def get_flare_up_medications(cursor, flare_up_ids):
+    """Return {flare_up_id: [(medication_id, name), ...]} for this user's flare ups."""
+    meds_map = {}
+    if flare_up_ids:
+        placeholders = ','.join('?' * len(flare_up_ids))
+        cursor.execute(f'''
+            SELECT fum.flare_up_id, m.id, m.name
+            FROM flare_up_medications fum
+            JOIN medications m ON m.id = fum.medication_id
+            WHERE fum.flare_up_id IN ({placeholders}) AND m.user_id = ?
+            ORDER BY m.name COLLATE NOCASE
+        ''', [*flare_up_ids, session['user_id']])
+        for fup_id, mid, mname in cursor.fetchall():
+            meds_map.setdefault(fup_id, []).append((mid, mname))
+    return meds_map
+
+
+def save_flare_up_conditions(cursor, flare_up_id, condition_ids):
+    """Replace the conditions linked to a flare up, only allowing this user's own conditions."""
+    cursor.execute('DELETE FROM flare_up_conditions WHERE flare_up_id = ?', (flare_up_id,))
+    for condition_id in set(condition_ids):
+        cursor.execute('SELECT id FROM conditions WHERE id = ? AND user_id = ?', (condition_id, session['user_id']))
+        row = cursor.fetchone()
+        if row:
+            cursor.execute(
+                'INSERT INTO flare_up_conditions (flare_up_id, condition_id) VALUES (?, ?)',
+                (flare_up_id, row[0])
+            )
+
+
+def save_flare_up_medications(cursor, flare_up_id, medication_ids):
+    """Replace the medications linked to a flare up, only allowing this user's own medications."""
+    cursor.execute('DELETE FROM flare_up_medications WHERE flare_up_id = ?', (flare_up_id,))
+    for med_id in set(medication_ids):
+        cursor.execute('SELECT id FROM medications WHERE id = ? AND user_id = ?', (med_id, session['user_id']))
+        row = cursor.fetchone()
+        if row:
+            cursor.execute(
+                'INSERT INTO flare_up_medications (flare_up_id, medication_id) VALUES (?, ?)',
+                (flare_up_id, row[0])
+            )
+
+
 @app.route('/log')
 def log():
     user_logs = []
     user_conditions = []
+    user_meds = []
     if session.get('user_id'):
         conn = get_user_conn()
         cursor = conn.cursor()
@@ -321,7 +399,14 @@ def log():
                 conditions_name_map.setdefault(fup_id, []).append(cname)
                 conditions_id_map.setdefault(fup_id, []).append(cid)
 
-        user_logs = [(row[0], row[1], row[2], row[3] or '', conditions_name_map.get(row[0], []), conditions_id_map.get(row[0], [])) for row in rows]
+        meds_map = get_flare_up_medications(cursor, flare_up_ids)
+
+        user_logs = [
+            (row[0], row[1], row[2], row[3] or '',
+             conditions_name_map.get(row[0], []), conditions_id_map.get(row[0], []),
+             [name for _, name in meds_map.get(row[0], [])], [mid for mid, _ in meds_map.get(row[0], [])])
+            for row in rows
+        ]
 
         # Fetch user's conditions for the form
         cursor.execute(
@@ -329,9 +414,25 @@ def log():
             (session['user_id'],)
         )
         user_conditions = cursor.fetchall()
+
+        # Fetch user's medications for the form
+        cursor.execute(
+            'SELECT id, name, dose, frequency, is_active FROM medications WHERE user_id = ? ORDER BY name COLLATE NOCASE',
+            (session['user_id'],)
+        )
+        user_meds = [
+            {'id': r[0], 'name': r[1], 'dose': r[2] or '', 'as_needed': r[3] == AS_NEEDED, 'is_active': bool(r[4])}
+            for r in cursor.fetchall()
+        ]
         conn.close()
 
-    return render_template('log.html', user_logs=user_logs, user_conditions=user_conditions)
+    return render_template(
+        'log.html',
+        user_logs=user_logs,
+        user_conditions=user_conditions,
+        user_meds=user_meds,
+        has_active_meds=any(m['is_active'] for m in user_meds),
+    )
 
 # handles the flare up logs into the database
 @app.route('/log_flareups', methods=['POST'])
@@ -358,11 +459,8 @@ def log_flareups():
     )
     flare_up_id = cursor.lastrowid
 
-    for condition_id in selected_condition_ids:
-        cursor.execute(
-            'INSERT INTO flare_up_conditions (flare_up_id, condition_id) VALUES (?, ?)',
-            (flare_up_id, condition_id)
-        )
+    save_flare_up_conditions(cursor, flare_up_id, selected_condition_ids)
+    save_flare_up_medications(cursor, flare_up_id, request.form.getlist('medication_ids'))
 
     conn.commit()
     conn.close()
@@ -432,7 +530,12 @@ def summary():
         for fup_id, cname in cursor.fetchall():
             conditions_map.setdefault(fup_id, []).append(cname)
 
-    flare_ups = [(row[1], row[2], row[3], ', '.join(conditions_map.get(row[0], []))) for row in flare_up_rows]
+    meds_map = get_flare_up_medications(cursor, flare_up_ids)
+    flare_ups = [
+        (row[1], row[2], row[3], ', '.join(conditions_map.get(row[0], [])),
+         ', '.join(name for _, name in meds_map.get(row[0], [])))
+        for row in flare_up_rows
+    ]
     conn.close()
 
     return render_template('summary.html', user_info=user_info, conditions=conditions, flare_ups=flare_ups)
@@ -513,7 +616,12 @@ def download_summary():
         for fup_id, cname in cursor.fetchall():
             conditions_map.setdefault(fup_id, []).append(cname)
 
-    flare_ups = [(row[1], row[2], row[3], ', '.join(conditions_map.get(row[0], []))) for row in flare_up_rows]
+    meds_map = get_flare_up_medications(cursor, flare_up_ids)
+    flare_ups = [
+        (row[1], row[2], row[3], ', '.join(conditions_map.get(row[0], [])),
+         ', '.join(name for _, name in meds_map.get(row[0], [])))
+        for row in flare_up_rows
+    ]
     conn.close()
 
     period_names = {
@@ -645,9 +753,10 @@ def download_summary():
     # Flare Up Log
     elements.append(Paragraph(f"Flare Up Log — {period_name}", heading_style))
     if flare_ups:
-        col_w = [1.6*inch, 1.5*inch, 1.5*inch, 1.9*inch]
+        col_w = [1.25*inch, 1.25*inch, 1.15*inch, 1.15*inch, 1.7*inch]
         flareup_data = [[
             Paragraph('Conditions', header_cell_style),
+            Paragraph('Medications Taken', header_cell_style),
             Paragraph('Start Time', header_cell_style),
             Paragraph('End Time', header_cell_style),
             Paragraph('Notes', header_cell_style),
@@ -655,6 +764,7 @@ def download_summary():
         for f in flare_ups:
             flareup_data.append([
                 Paragraph(f[3] or '-', cell_style),
+                Paragraph(f[4] or '-', cell_style),
                 Paragraph(f[0].replace('T', ' ') if f[0] else '-', cell_style),
                 Paragraph(f[1].replace('T', ' ') if f[1] else '-', cell_style),
                 Paragraph(f[2] or '-', cell_style),
@@ -783,6 +893,11 @@ def delete_item(item_id):
     conn = get_user_conn()
     cursor = conn.cursor()
     cursor.execute("DELETE FROM conditions WHERE id = ? AND user_id = ?", (item_id, session['user_id']))
+    # Unlink any medications that were for this condition (keep the medications)
+    cursor.execute(
+        "UPDATE medications SET condition_id = NULL WHERE condition_id = ? AND user_id = ?",
+        (item_id, session['user_id'])
+    )
     conn.commit()
     conn.close()
     flash('Condition deleted.', 'success')
@@ -821,16 +936,20 @@ def edit_flareup(item_id):
 
     conn = get_user_conn()
     cursor = conn.cursor()
+
+    # Make sure this flare up belongs to the signed-in user before changing anything
+    cursor.execute('SELECT id FROM flare_ups WHERE id = ? AND user_id = ?', (item_id, session['user_id']))
+    if not cursor.fetchone():
+        conn.close()
+        flash('Flare up not found.', 'error')
+        return redirect('/log')
+
     cursor.execute(
         'UPDATE flare_ups SET begin_time = ?, end_time = ?, flareup_comment = ? WHERE id = ? AND user_id = ?',
         (begin_time, end_time, comment, item_id, session['user_id'])
     )
-    cursor.execute('DELETE FROM flare_up_conditions WHERE flare_up_id = ?', (item_id,))
-    for condition_id in selected_condition_ids:
-        cursor.execute(
-            'INSERT INTO flare_up_conditions (flare_up_id, condition_id) VALUES (?, ?)',
-            (item_id, condition_id)
-        )
+    save_flare_up_medications(cursor, item_id, request.form.getlist('medication_ids'))
+    save_flare_up_conditions(cursor, item_id, selected_condition_ids)
     conn.commit()
     conn.close()
     flash('Flare up updated.', 'success')
@@ -844,13 +963,193 @@ def delete_flareup(item_id):
 
     conn = get_user_conn()
     cursor = conn.cursor()
-    cursor.execute('DELETE FROM flare_up_conditions WHERE flare_up_id = ?', (item_id,))
+    cursor.execute('SELECT id FROM flare_ups WHERE id = ? AND user_id = ?', (item_id, session['user_id']))
+    if cursor.fetchone():
+        cursor.execute('DELETE FROM flare_up_conditions WHERE flare_up_id = ?', (item_id,))
+        cursor.execute('DELETE FROM flare_up_medications WHERE flare_up_id = ?', (item_id,))
     cursor.execute('DELETE FROM flare_ups WHERE id = ? AND user_id = ?', (item_id, session['user_id']))
     conn.commit()
     conn.close()
     flash('Flare up deleted.', 'success')
     return redirect('/log')
 # _______________________ end conditions page _______________________
+
+
+# _______________________ medications page _______________________
+MEDICATION_FREQUENCIES = [
+    'Once daily',
+    'Twice daily',
+    'Three times daily',
+    'Four times daily',
+    'Every other day',
+    'Weekly',
+    'Monthly',
+    'As needed',
+    'Other',
+]
+AS_NEEDED = 'As needed'
+
+
+def read_medication_form(cursor):
+    """Read and validate the medication form. Returns (values, error)."""
+    name = request.form.get('name', '').strip()
+    dose = request.form.get('dose', '').strip()
+    frequency = request.form.get('frequency', '').strip()
+    notes = request.form.get('notes', '').strip()
+    condition_id = request.form.get('condition_id', '').strip()
+
+    if not name:
+        return None, 'Please enter the medication name.'
+    if len(name) > 100 or len(dose) > 50 or len(notes) > 1000:
+        return None, 'One of the fields is too long.'
+    if frequency not in MEDICATION_FREQUENCIES:
+        return None, 'Please choose how often you take it.'
+
+    # Only allow linking to one of this user's own conditions
+    if condition_id:
+        cursor.execute(
+            'SELECT id FROM conditions WHERE id = ? AND user_id = ?',
+            (condition_id, session['user_id'])
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None, 'Please choose one of your conditions.'
+        condition_id = row[0]
+    else:
+        condition_id = None
+
+    return {
+        'name': name,
+        'dose': dose or None,
+        'frequency': frequency,
+        'condition_id': condition_id,
+        'notes': notes or None,
+    }, None
+
+
+@app.route('/medications', methods=['GET', 'POST'])
+def medications():
+    if not session.get('user_id'):
+        flash('Please sign in to manage your medications.', 'error')
+        return redirect('/signin')
+
+    conn = get_user_conn()
+    cursor = conn.cursor()
+
+    if request.method == 'POST':
+        values, error = read_medication_form(cursor)
+        if error:
+            flash(error, 'error')
+        else:
+            cursor.execute(
+                '''INSERT INTO medications (user_id, name, dose, frequency, condition_id, notes)
+                   VALUES (?, ?, ?, ?, ?, ?)''',
+                (session['user_id'], values['name'], values['dose'], values['frequency'],
+                 values['condition_id'], values['notes'])
+            )
+            conn.commit()
+            flash(f"{values['name']} added.", 'success')
+        conn.close()
+        return redirect('/medications')
+
+    cursor.execute(
+        '''SELECT m.id, m.name, m.dose, m.frequency, m.condition_id, c.condition_name, m.notes, m.is_active
+           FROM medications m
+           LEFT JOIN conditions c ON c.id = m.condition_id AND c.user_id = m.user_id
+           WHERE m.user_id = ?
+           ORDER BY m.name COLLATE NOCASE''',
+        (session['user_id'],)
+    )
+    meds = [
+        {
+            'id': r[0], 'name': r[1], 'dose': r[2] or '', 'frequency': r[3] or '',
+            'condition_id': r[4], 'condition_name': r[5] or '', 'notes': r[6] or '',
+            'is_active': bool(r[7]),
+        }
+        for r in cursor.fetchall()
+    ]
+
+    cursor.execute(
+        'SELECT id, condition_name FROM conditions WHERE user_id = ? ORDER BY condition_name COLLATE NOCASE',
+        (session['user_id'],)
+    )
+    user_conditions = cursor.fetchall()
+    conn.close()
+
+    # Current medications are grouped by how often they're taken:
+    # "As needed" ones are flare-up / rescue medications, everything else is regular.
+    active_meds = [m for m in meds if m['is_active']]
+    return render_template(
+        'medications.html',
+        regular_meds=[m for m in active_meds if m['frequency'] != AS_NEEDED],
+        as_needed_meds=[m for m in active_meds if m['frequency'] == AS_NEEDED],
+        stopped_meds=[m for m in meds if not m['is_active']],
+        user_conditions=user_conditions,
+        frequencies=MEDICATION_FREQUENCIES,
+    )
+
+
+@app.route('/edit_medication/<int:med_id>', methods=['POST'])
+def edit_medication(med_id):
+    if not session.get('user_id'):
+        return redirect('/signin')
+
+    conn = get_user_conn()
+    cursor = conn.cursor()
+    values, error = read_medication_form(cursor)
+    if error:
+        conn.close()
+        flash(error, 'error')
+        return redirect('/medications')
+
+    cursor.execute(
+        '''UPDATE medications SET name = ?, dose = ?, frequency = ?, condition_id = ?, notes = ?
+           WHERE id = ? AND user_id = ?''',
+        (values['name'], values['dose'], values['frequency'], values['condition_id'],
+         values['notes'], med_id, session['user_id'])
+    )
+    conn.commit()
+    conn.close()
+    flash('Medication updated.', 'success')
+    return redirect('/medications')
+
+
+@app.route('/toggle_medication/<int:med_id>', methods=['POST'])
+def toggle_medication(med_id):
+    if not session.get('user_id'):
+        return redirect('/signin')
+
+    conn = get_user_conn()
+    cursor = conn.cursor()
+    cursor.execute(
+        'UPDATE medications SET is_active = 1 - is_active WHERE id = ? AND user_id = ?',
+        (med_id, session['user_id'])
+    )
+    cursor.execute('SELECT is_active FROM medications WHERE id = ? AND user_id = ?', (med_id, session['user_id']))
+    row = cursor.fetchone()
+    conn.commit()
+    conn.close()
+    if row:
+        flash('Medication moved back to current.' if row[0] else 'Medication marked as stopped.', 'success')
+    return redirect('/medications')
+
+
+@app.route('/delete_medication/<int:med_id>', methods=['POST'])
+def delete_medication(med_id):
+    if not session.get('user_id'):
+        return redirect('/signin')
+
+    conn = get_user_conn()
+    cursor = conn.cursor()
+    cursor.execute('SELECT id FROM medications WHERE id = ? AND user_id = ?', (med_id, session['user_id']))
+    if cursor.fetchone():
+        cursor.execute('DELETE FROM flare_up_medications WHERE medication_id = ?', (med_id,))
+    cursor.execute('DELETE FROM medications WHERE id = ? AND user_id = ?', (med_id, session['user_id']))
+    conn.commit()
+    conn.close()
+    flash('Medication deleted.', 'success')
+    return redirect('/medications')
+# _______________________ end medications page _______________________
 
 
 
@@ -889,6 +1188,10 @@ def signup():
         last_name = request.form['last_name']
         email = request.form['email'].lower().strip()
         password = request.form['password']
+        date_of_birth = parse_date_of_birth(request.form.get('date_of_birth'))
+        if not date_of_birth:
+            flash('Please enter a valid date of birth.', 'error')
+            return redirect('/signup')
         hashed_password = generate_password_hash(password)
 
         conn = get_user_conn()
@@ -915,8 +1218,8 @@ def signup():
             flash('An account with this email already exists.', 'error')
         else:
             cursor.execute(
-                'INSERT INTO users (first_name, last_name, email, password, is_verified) VALUES (?, ?, ?, ?, 1)',
-                (first_name.strip(), last_name.strip(), email, hashed_password)
+                'INSERT INTO users (first_name, last_name, email, password, date_of_birth, is_verified) VALUES (?, ?, ?, ?, ?, 1)',
+                (first_name.strip(), last_name.strip(), email, hashed_password, date_of_birth)
             )
             conn.commit()
             user_id = cursor.lastrowid
@@ -927,7 +1230,7 @@ def signup():
             flash('Welcome to Spoonie!', 'success')
             return redirect('/')
         conn.close()
-    return render_template('signup.html')
+    return render_template('signup.html', today=date.today().isoformat())
 # _______________________ end sign up page _______________________
 
 
@@ -952,13 +1255,27 @@ def account():
     conn = get_user_conn()
     cursor = conn.cursor()
     cursor.execute(
-        'SELECT first_name, last_name, email FROM users WHERE id = ?',
+        'SELECT first_name, last_name, email, date_of_birth FROM users WHERE id = ?',
         (session['user_id'],)
     )
     user = cursor.fetchone()
     conn.close()
-    user_info = {'first_name': user[0], 'last_name': user[1], 'email': user[2]}
-    return render_template('account.html', user_info=user_info)
+
+    dob_display = None
+    if user[3]:
+        try:
+            dob_display = date.fromisoformat(user[3]).strftime('%d %B %Y')
+        except ValueError:
+            dob_display = None
+
+    user_info = {
+        'first_name': user[0],
+        'last_name': user[1],
+        'email': user[2],
+        'date_of_birth': user[3] or '',
+        'date_of_birth_display': dob_display,
+    }
+    return render_template('account.html', user_info=user_info, today=date.today().isoformat())
 
 
 @app.route('/update_account', methods=['POST'])
@@ -968,15 +1285,21 @@ def update_account():
 
     first_name = request.form.get('first_name', '').strip()
     last_name = request.form.get('last_name', '').strip()
-    email = request.form.get('email', '').lower().strip()
+    # Email is deliberately not editable: it is the sign-in identifier.
     new_password = request.form.get('new_password', '')
+    dob_raw = request.form.get('date_of_birth', '').strip()
 
     if not is_valid_name(first_name) or not is_valid_name(last_name):
         flash('Please enter a valid name.', 'error')
         return redirect('/account')
-    if not is_valid_email(email):
-        flash('Please enter a valid email address.', 'error')
-        return redirect('/account')
+
+    # Date of birth is optional; blank clears it
+    date_of_birth = None
+    if dob_raw:
+        date_of_birth = parse_date_of_birth(dob_raw)
+        if not date_of_birth:
+            flash('Please enter a valid date of birth.', 'error')
+            return redirect('/account')
 
     conn = get_user_conn()
     cursor = conn.cursor()
@@ -988,13 +1311,13 @@ def update_account():
             conn.close()
             return redirect('/account')
         cursor.execute(
-            'UPDATE users SET first_name=?, last_name=?, email=?, password=? WHERE id=?',
-            (first_name, last_name, email, generate_password_hash(new_password), session['user_id'])
+            'UPDATE users SET first_name=?, last_name=?, date_of_birth=?, password=? WHERE id=?',
+            (first_name, last_name, date_of_birth, generate_password_hash(new_password), session['user_id'])
         )
     else:
         cursor.execute(
-            'UPDATE users SET first_name=?, last_name=?, email=? WHERE id=?',
-            (first_name, last_name, email, session['user_id'])
+            'UPDATE users SET first_name=?, last_name=?, date_of_birth=? WHERE id=?',
+            (first_name, last_name, date_of_birth, session['user_id'])
         )
 
     conn.commit()
