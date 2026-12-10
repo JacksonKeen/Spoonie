@@ -76,29 +76,47 @@
                         </button>
                     </a>
 
+                    <a href="{% if session.get('user_id') %}medications{% else %}signup{% endif %}">
+                        <button class="index_button_links">
+                            <p class="symbol_index_button">💊</p>
+                            <p>Manage Your Daily and Flare Up Medications</p>
+                        </button>
+                    </a>
+                </div>
+
+                <div>
                     <a href="{% if session.get('user_id') %}log{% else %}signup{% endif %}">
                         <button class="index_button_links">
                             <p class="symbol_index_button">📋</p>
                             <p>Log Your Chronic Flare Ups</p>
                         </button>
                     </a>
-                </div>
 
-                <div>
                     <a href="{% if session.get('user_id') %}checkin{% else %}signup{% endif %}">
                         <button class="index_button_links">
                             <p class="symbol_index_button">📈</p>
                             <p>Check-In Daily to Monitor Your Health and Wellbeing</p>
                         </button>
                     </a>
+                </div>
 
+                <div>
                     <a href="{% if session.get('user_id') %}summary{% else %}signup{% endif %}">
                         <button class="index_button_links">
                             <p class="symbol_index_button">📄</p>
                             <p>View a Summary of Your Condtions and Episodes</p>
                         </button>
                     </a>
+
+                    <a href="{% if session.get('user_id') %}contact{% else %}signup{% endif %}">
+                        <button class="index_button_links">
+                            <p class="symbol_index_button">📧</p>
+                            <p>Contact the Developer for Queries or Suggestions</p>
+                        </button>
+                    </a>
                 </div>
+
+                
 
             </div>
             <!-- _______________________ end navigation buttons -->
