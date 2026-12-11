@@ -763,6 +763,226 @@ main {
 
 .checkin-form-group {
     border-top: 2px solid #1b766c;
+    padding: 1.5vh 0;
+}
+
+.checkin-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px 16px;
+}
+
+.checkin-header h3 {
+    margin: 0;
+}
+
+.checkin-date {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: bold;
+}
+
+.checkin-date input {
+    padding: 6px 10px;
+    border: 2px solid #1b766c;
+    border-radius: 8px;
+    background-color: #fafafa;
+    font: inherit;
+}
+
+.checkin-status {
+    margin: 1vh 0 1.5vh;
+    font-size: 0.95em;
+}
+
+.checkin-label,
+.checkin-slider label {
+    display: block;
+    font-weight: bold;
+    margin-bottom: 0.8vh;
+}
+
+.checkin-hint {
+    font-size: 13px;
+    opacity: 0.9;
+    margin-top: 0.8vh;
+}
+
+.checkin-hint a,
+.checkin-status a {
+    color: #fafafa;
+}
+
+/* 0-10 sliders */
+.slider-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.checkin-slider input[type="range"] {
+    --fill: 50%;
+    flex: 1;
+    max-width: 480px;
+    height: 8px;
+    border-radius: 4px;
+    appearance: none;
+    -webkit-appearance: none;
+    background: linear-gradient(to right, #1b766c 0%, #1b766c var(--fill), #fafafa var(--fill), #fafafa 100%);
+    cursor: pointer;
+}
+
+.checkin-slider input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #1b766c;
+    border: 3px solid #fafafa;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.checkin-slider input[type="range"]::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #1b766c;
+    border: 3px solid #fafafa;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+/* Untouched slider: plain track and faded thumb, so it's clear nothing is recorded yet */
+.checkin-slider input[type="range"].unset {
+    background: #fafafa;
+}
+
+.checkin-slider input[type="range"].unset::-webkit-slider-thumb {
+    opacity: 0.5;
+}
+
+.checkin-slider input[type="range"].unset::-moz-range-thumb {
+    opacity: 0.5;
+}
+
+.field-val {
+    min-width: 2.2em;
+    text-align: center;
+    font-size: 1.3em;
+    font-weight: bold;
+    background-color: #1b766c;
+    border-radius: 8px;
+    padding: 2px 6px;
+}
+
+.slider-ends {
+    display: flex;
+    justify-content: space-between;
+    max-width: 480px;
+    font-size: 12px;
+    opacity: 0.9;
+    margin-top: 4px;
+}
+
+.checkin-help {
+    margin-top: 1vh;
+}
+
+.checkin-help summary {
+    cursor: pointer;
+    font-size: 13px;
+    text-decoration: underline;
+}
+
+.checkin-help ul {
+    margin: 0.8vh 0 0 1.2em;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+/* Pill-style choices (mood, sleep quality, exercise, medications) */
+.choice-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.choice-pill input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.choice-pill span {
+    display: inline-block;
+    padding: 6px 14px;
+    border: 2px solid #1b766c;
+    border-radius: 999px;
+    background-color: #fafafa;
+    color: #1b766c;
+    font-size: 14px;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.choice-pill span:hover {
+    background-color: #e3f3f0;
+}
+
+.choice-pill input:checked + span {
+    background-color: #1b766c;
+    color: #fafafa;
+}
+
+.choice-pill input:focus-visible + span {
+    outline: 3px solid #fafafa;
+    outline-offset: 2px;
+}
+
+.checkin-two-col {
+    display: grid;
+    grid-template-columns: minmax(180px, 240px) 1fr;
+    gap: 1.5vh 2vw;
+}
+
+.checkin-meds {
+    display: flex;
+    flex-direction: column;
+    gap: 1vh;
+}
+
+.checkin-med-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 16px;
+    background-color: rgba(255, 255, 255, 0.15);
+    border-radius: 10px;
+    padding: 8px 12px;
+}
+
+.checkin-actions {
+    padding-bottom: 0;
+}
+
+.checkin-actions .add-condition-btn {
+    font-size: 15px;
+    padding: 10px 24px;
+}
+
+a.edit-link {
+    display: inline-block;
+    text-decoration: none;
+}
+
+@media (max-width: 700px) {
+    .checkin-two-col {
+        grid-template-columns: 1fr;
+    }
 }
 /* end check-in page */
 

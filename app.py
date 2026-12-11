@@ -223,6 +223,35 @@ def init_databases():
         FOREIGN KEY (condition_id) REFERENCES conditions(id)
     )''')
 
+    # Daily check-ins: one row per user per day
+    cursor.execute('''CREATE TABLE IF NOT EXISTS checkins (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        checkin_date TEXT NOT NULL,
+        pain INTEGER NULL,
+        energy INTEGER NULL,
+        mood INTEGER NULL,
+        sleep_hours TEXT NULL,
+        sleep_quality INTEGER NULL,
+        exercise TEXT NULL,
+        notes TEXT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (user_id, checkin_date),
+        FOREIGN KEY (user_id) REFERENCES users(id)
+    )''')
+
+    # Whether each regular medication was taken on a check-in day
+    cursor.execute('''CREATE TABLE IF NOT EXISTS checkin_medications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        checkin_id INTEGER NOT NULL,
+        medication_id INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        UNIQUE (checkin_id, medication_id),
+        FOREIGN KEY (checkin_id) REFERENCES checkins(id),
+        FOREIGN KEY (medication_id) REFERENCES medications(id)
+    )''')
+
     # Junction table linking flare ups to medications taken for them
     cursor.execute('''CREATE TABLE IF NOT EXISTS flare_up_medications (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -473,9 +502,187 @@ def log_flareups():
 
 
 # _____________________ Check-In page _______________________
-@app.route('/checkin')
+SLEEP_HOURS_OPTIONS = [
+    'Less than 4 hours', '4-5 hours', '5-6 hours', '6-7 hours', '7-8 hours', '8-9 hours', '9+ hours',
+]
+EXERCISE_OPTIONS = ['None', 'Light', 'Moderate', 'Intense']
+MOOD_LABELS = {1: 'Very low', 2: 'Low', 3: 'Okay', 4: 'Good', 5: 'Very good'}
+SLEEP_QUALITY_LABELS = {1: 'Very poor', 2: 'Poor', 3: 'Okay', 4: 'Good', 5: 'Very good'}
+MED_STATUS_LABELS = {'taken': 'Taken', 'partly': 'Partly taken', 'missed': 'Missed'}
+
+
+def parse_checkin_date(value):
+    """Return a date that is valid for a check-in (not in the future), or None."""
+    try:
+        d = date.fromisoformat((value or '').strip())
+    except ValueError:
+        return None
+    if d > date.today() or d.year < 1900:
+        return None
+    return d
+
+
+def int_in_range(value, low, high):
+    """Return value as an int if it's within low..high, otherwise None (= not answered)."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if low <= n <= high else None
+
+
+@app.route('/checkin', methods=['GET', 'POST'])
 def checkin():
-    return render_template('checkin.html')
+    if not session.get('user_id'):
+        flash('Please sign in to do a check-in.', 'error')
+        return redirect('/signin')
+
+    user_id = session['user_id']
+    conn = get_user_conn()
+    cursor = conn.cursor()
+
+    if request.method == 'POST':
+        checkin_date = parse_checkin_date(request.form.get('checkin_date'))
+        if not checkin_date:
+            conn.close()
+            flash('Please choose a valid date (today or earlier).', 'error')
+            return redirect('/checkin')
+
+        sleep_hours = request.form.get('sleep_hours', '')
+        exercise = request.form.get('exercise', '')
+        notes = request.form.get('notes', '').strip()[:2000]
+        values = (
+            int_in_range(request.form.get('pain'), 0, 10),
+            int_in_range(request.form.get('energy'), 0, 10),
+            int_in_range(request.form.get('mood'), 1, 5),
+            sleep_hours if sleep_hours in SLEEP_HOURS_OPTIONS else None,
+            int_in_range(request.form.get('sleep_quality'), 1, 5),
+            exercise if exercise in EXERCISE_OPTIONS else None,
+            notes or None,
+        )
+
+        # One check-in per day: update the day's row if it already exists
+        cursor.execute(
+            '''INSERT INTO checkins (user_id, checkin_date, pain, energy, mood, sleep_hours, sleep_quality, exercise, notes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (user_id, checkin_date) DO UPDATE SET
+                   pain = excluded.pain, energy = excluded.energy, mood = excluded.mood,
+                   sleep_hours = excluded.sleep_hours, sleep_quality = excluded.sleep_quality,
+                   exercise = excluded.exercise, notes = excluded.notes,
+                   updated_at = CURRENT_TIMESTAMP''',
+            (user_id, checkin_date.isoformat(), *values)
+        )
+        cursor.execute(
+            'SELECT id FROM checkins WHERE user_id = ? AND checkin_date = ?',
+            (user_id, checkin_date.isoformat())
+        )
+        checkin_id = cursor.fetchone()[0]
+
+        # Medications: form fields are named med_<id> with a value of taken / partly / missed
+        cursor.execute('DELETE FROM checkin_medications WHERE checkin_id = ?', (checkin_id,))
+        cursor.execute('SELECT id FROM medications WHERE user_id = ?', (user_id,))
+        own_med_ids = {row[0] for row in cursor.fetchall()}
+        for key, status in request.form.items():
+            if not key.startswith('med_') or status not in MED_STATUS_LABELS:
+                continue
+            try:
+                med_id = int(key[4:])
+            except ValueError:
+                continue
+            if med_id in own_med_ids:
+                cursor.execute(
+                    'INSERT INTO checkin_medications (checkin_id, medication_id, status) VALUES (?, ?, ?)',
+                    (checkin_id, med_id, status)
+                )
+
+        conn.commit()
+        conn.close()
+        flash(f"Check-in saved for {checkin_date.strftime('%d %B %Y')}.", 'success')
+        return redirect(url_for('checkin', date=checkin_date.isoformat()))
+
+    # GET: show the form for the chosen day (today by default), filled in if already done
+    selected_date = parse_checkin_date(request.args.get('date')) or date.today()
+    cursor.execute(
+        '''SELECT id, pain, energy, mood, sleep_hours, sleep_quality, exercise, notes
+           FROM checkins WHERE user_id = ? AND checkin_date = ?''',
+        (user_id, selected_date.isoformat())
+    )
+    row = cursor.fetchone()
+    existing = None
+    med_statuses = {}
+    if row:
+        existing = {
+            'pain': row[1], 'energy': row[2], 'mood': row[3], 'sleep_hours': row[4],
+            'sleep_quality': row[5], 'exercise': row[6], 'notes': row[7] or '',
+        }
+        cursor.execute('SELECT medication_id, status FROM checkin_medications WHERE checkin_id = ?', (row[0],))
+        med_statuses = dict(cursor.fetchall())
+
+    # Regular (scheduled) current medications, plus any already recorded on this day
+    cursor.execute(
+        '''SELECT id, name, dose, frequency, is_active FROM medications
+           WHERE user_id = ? ORDER BY name COLLATE NOCASE''',
+        (user_id,)
+    )
+    regular_meds = [
+        {'id': r[0], 'name': r[1], 'dose': r[2] or '', 'frequency': r[3] or '', 'is_active': bool(r[4])}
+        for r in cursor.fetchall()
+        if r[0] in med_statuses or (r[4] and r[3] != AS_NEEDED)
+    ]
+
+    # Recent check-ins for the history table
+    cursor.execute(
+        '''SELECT c.checkin_date, c.pain, c.energy, c.mood, c.sleep_hours, c.sleep_quality, c.exercise, c.notes,
+                  SUM(CASE WHEN cm.status = 'missed' THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN cm.status = 'partly' THEN 1 ELSE 0 END),
+                  COUNT(cm.id)
+           FROM checkins c
+           LEFT JOIN checkin_medications cm ON cm.checkin_id = c.id
+           WHERE c.user_id = ?
+           GROUP BY c.id
+           ORDER BY c.checkin_date DESC
+           LIMIT 14''',
+        (user_id,)
+    )
+    recent = []
+    for r in cursor.fetchall():
+        if r[10]:
+            parts = []
+            if r[8]:
+                parts.append(f'{r[8]} missed')
+            if r[9]:
+                parts.append(f'{r[9]} partly')
+            meds_summary = ', '.join(parts) or 'All taken'
+        else:
+            meds_summary = ''
+        recent.append({
+            'date': r[0],
+            'date_display': date.fromisoformat(r[0]).strftime('%a %d %b %Y'),
+            'pain': r[1], 'energy': r[2],
+            'mood': MOOD_LABELS.get(r[3], ''),
+            'sleep_hours': r[4] or '',
+            'sleep_quality': SLEEP_QUALITY_LABELS.get(r[5], ''),
+            'exercise': r[6] or '', 'notes': r[7] or '',
+            'meds_summary': meds_summary,
+        })
+    conn.close()
+
+    return render_template(
+        'checkin.html',
+        selected_date=selected_date.isoformat(),
+        selected_date_display=selected_date.strftime('%A %d %B %Y'),
+        is_today=selected_date == date.today(),
+        today=date.today().isoformat(),
+        existing=existing,
+        regular_meds=regular_meds,
+        med_statuses=med_statuses,
+        recent=recent,
+        sleep_hours_options=SLEEP_HOURS_OPTIONS,
+        exercise_options=EXERCISE_OPTIONS,
+        mood_labels=MOOD_LABELS,
+        sleep_quality_labels=SLEEP_QUALITY_LABELS,
+        med_status_labels=MED_STATUS_LABELS,
+    )
 # _______________________End Check-In page _______________________
 
 
@@ -1144,6 +1351,7 @@ def delete_medication(med_id):
     cursor.execute('SELECT id FROM medications WHERE id = ? AND user_id = ?', (med_id, session['user_id']))
     if cursor.fetchone():
         cursor.execute('DELETE FROM flare_up_medications WHERE medication_id = ?', (med_id,))
+        cursor.execute('DELETE FROM checkin_medications WHERE medication_id = ?', (med_id,))
     cursor.execute('DELETE FROM medications WHERE id = ? AND user_id = ?', (med_id, session['user_id']))
     conn.commit()
     conn.close()

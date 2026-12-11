@@ -53,69 +53,219 @@
         </div>
     </header>
 
+    {# A 0-10 slider. It isn't submitted until the user moves it (or it was already saved),
+       so an untouched slider is recorded as "not answered" rather than a made-up number. #}
+    {% macro slider(field, label, low_label, high_label) %}
+    {% set saved = existing[field] if existing else none %}
+    <div class="checkin-slider">
+        <label for="slider-{{ field }}">{{ label }}</label>
+        <div class="slider-row">
+            <input type="range" min="0" max="10" step="1" id="slider-{{ field }}"
+                   data-name="{{ field }}" value="{{ saved if saved is not none else 5 }}"
+                   {% if saved is not none %}name="{{ field }}"{% else %}class="unset"{% endif %}>
+            <span class="field-val" id="val-{{ field }}">{{ saved if saved is not none else '–' }}</span>
+        </div>
+        <div class="slider-ends"><span>0 · {{ low_label }}</span><span>10 · {{ high_label }}</span></div>
+    </div>
+    {% endmacro %}
+
+    {# A row of 1-5 choice buttons (radio inputs styled as pills) #}
+    {% macro choice_row(field, labels) %}
+    <div class="choice-row">
+        {% for value, text in labels.items() %}
+        <label class="choice-pill">
+            <input type="radio" name="{{ field }}" value="{{ value }}"
+                   {% if existing and existing[field] == value %}checked{% endif %}>
+            <span>{{ text }}</span>
+        </label>
+        {% endfor %}
+    </div>
+    {% endmacro %}
+
     <main>
         <section>
             <h2 class="topPageHeadings">Check-In</h2>
         </section>
 
-        <div class="add_checkin_display">
-            <h3>How Was Your Day?</h3>
+        <form method="post" action="/checkin" class="add_checkin_display">
+            <div class="checkin-header">
+                <h3>How Was Your Day?</h3>
+                <div class="checkin-date">
+                    <label for="checkin_date">Day</label>
+                    <input type="date" id="checkin_date" name="checkin_date"
+                           value="{{ selected_date }}" max="{{ today }}" min="1900-01-01">
+                </div>
+            </div>
+            <p class="checkin-status">
+                {% if existing %}
+                You've already checked in for {{ 'today' if is_today else selected_date_display }}. Change anything below and save to update it.
+                {% else %}
+                {{ 'No check-in yet for today.' if is_today else 'No check-in for ' ~ selected_date_display ~ '.' }}
+                Everything is optional. Fill in what you can.
+                {% endif %}
+            </p>
 
+            <!-- Pain -->
             <div class="checkin-form-group">
-                <label>Pain Level Today</label>
-                <div>
-                    <input type="range" min="1" max="10" step="1" value="5" id="slider-mood" style="background: linear-gradient(to right, var(--ink) 0%, var(--ink) 44.44444444444444%, var(--line) 44.44444444444444%, var(--line) 100%);">
-                    <span class="field-val" id="val-mood">5</span>
-                </div>
-                <div>
-                    <details>
-                        <summary>How to Determine Pain Level</summary>
-                        <p>Mankoski Pain Scale</p>
-                        <p>This is the paragraph of text that shows up when you click the dropdown header above. You can put as much content here as you like.</p>
-                    </details>
+                {{ slider('pain', 'Pain Level Today', 'no pain', 'worst possible') }}
+                <details class="checkin-help">
+                    <summary>How to determine your pain level</summary>
+                    <p>Based on the Mankoski Pain Scale:</p>
+                    <ul>
+                        <li><strong>0</strong> Pain free.</li>
+                        <li><strong>1</strong> Very minor annoyance, occasional minor twinges.</li>
+                        <li><strong>2</strong> Minor annoyance, occasional strong twinges.</li>
+                        <li><strong>3</strong> Annoying enough to be distracting.</li>
+                        <li><strong>4</strong> Can be ignored if you're really involved in something, but still distracting.</li>
+                        <li><strong>5</strong> Can't be ignored for more than about 30 minutes.</li>
+                        <li><strong>6</strong> Can't be ignored for any length of time, but you can still go to work or take part in social activities.</li>
+                        <li><strong>7</strong> Makes it hard to concentrate and interferes with sleep. You can still function with effort.</li>
+                        <li><strong>8</strong> Physical activity is severely limited. You can read and talk only with effort. Nausea and dizziness may occur.</li>
+                        <li><strong>9</strong> Unable to speak. Crying out or moaning uncontrollably.</li>
+                        <li><strong>10</strong> Unconscious. The pain makes you pass out.</li>
+                    </ul>
+                </details>
+            </div>
+
+            <!-- Energy -->
+            <div class="checkin-form-group">
+                {{ slider('energy', 'Energy Level Today', 'none at all', 'full energy') }}
+                <details class="checkin-help">
+                    <summary>How to determine your energy level</summary>
+                    <ul>
+                        <li><strong>0–1</strong> No energy. Couldn't get out of bed or needed help with basic care.</li>
+                        <li><strong>2–3</strong> Very low. Managed only basic self-care, like washing and eating.</li>
+                        <li><strong>4–5</strong> Low. Managed some light tasks, but needed lots of rest.</li>
+                        <li><strong>6–7</strong> Moderate. Got through most of a usual day by pacing yourself.</li>
+                        <li><strong>8–9</strong> Good. Did most things you wanted with little extra rest.</li>
+                        <li><strong>10</strong> Full energy. A completely normal day for you.</li>
+                    </ul>
+                </details>
+            </div>
+
+            <!-- Mood -->
+            <div class="checkin-form-group">
+                <label class="checkin-label">Mood Today</label>
+                {{ choice_row('mood', mood_labels) }}
+            </div>
+
+            <!-- Sleep -->
+            <div class="checkin-form-group">
+                <div class="checkin-two-col">
+                    <div>
+                        <label class="checkin-label" for="sleep_hours">Sleep Last Night</label>
+                        <select name="sleep_hours" id="sleep_hours" class="med-input">
+                            <option value="">Choose…</option>
+                            {% for opt in sleep_hours_options %}
+                            <option value="{{ opt }}" {% if existing and existing.sleep_hours == opt %}selected{% endif %}>{{ opt }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="checkin-label">Sleep Quality</label>
+                        {{ choice_row('sleep_quality', sleep_quality_labels) }}
+                    </div>
                 </div>
             </div>
+
+            <!-- Exercise -->
             <div class="checkin-form-group">
-                <label>Energy Level Today</label>
-                <div>
-                    <input type="range" min="1" max="10" step="1" value="5" id="slider-mood" style="background: linear-gradient(to right, var(--ink) 0%, var(--ink) 44.44444444444444%, var(--line) 44.44444444444444%, var(--line) 100%);">
-                    <span class="field-val" id="val-mood">5</span>
+                <label class="checkin-label">Exercise / Activity Today</label>
+                <div class="choice-row">
+                    {% for opt in exercise_options %}
+                    <label class="choice-pill">
+                        <input type="radio" name="exercise" value="{{ opt }}"
+                               {% if existing and existing.exercise == opt %}checked{% endif %}>
+                        <span>{{ opt }}</span>
+                    </label>
+                    {% endfor %}
                 </div>
-                <div>
-                    <details>
-                        <summary>How to Determine Energy Level</summary>
-                        <p>This is the paragraph of text that shows up when you click the dropdown header above. You can put as much content here as you like.</p>
-                    </details>
-                </div>
+                <p class="checkin-hint">Light: gentle walking or stretching. Moderate: a brisk walk, swimming, cycling. Intense: running, sport, heavy exertion.</p>
             </div>
+
+            <!-- Medications -->
             <div class="checkin-form-group">
-                <label>Sleep Last Night</label>
-                <div>
-                    <select name="sleep_dropdown" id="sleep_dropdown">
-                        <option value="less than 4 hours">Less than 4 hours</option>
-                        <option value="4-5hrs">4-5 hours</option>
-                        <option value="5-6hrs">5-6 hours</option>
-                        <option value="6-7hrs">6-7 hours</option>
-                        <option value="7-8hrs">7-8 hours</option>
-                        <option value="8-9hrs">8-9 hours</option>
-                        <option value="9+hrs">9+ hours</option>
-                    </select>
+                <label class="checkin-label">Regular Medications</label>
+                {% if regular_meds %}
+                <div class="checkin-meds">
+                    {% for m in regular_meds %}
+                    <div class="checkin-med-row">
+                        <div class="checkin-med-name">
+                            {{ m.name }}{% if m.dose %} <span class="optional-note">({{ m.dose }})</span>{% endif %}
+                            {% if m.frequency %}<span class="optional-note">· {{ m.frequency }}</span>{% endif %}
+                            {% if not m.is_active %}<span class="optional-note">(stopped)</span>{% endif %}
+                        </div>
+                        <div class="choice-row">
+                            {% for value, text in med_status_labels.items() %}
+                            <label class="choice-pill">
+                                <input type="radio" name="med_{{ m.id }}" value="{{ value }}"
+                                       {% if med_statuses.get(m.id) == value %}checked{% endif %}>
+                                <span>{{ text }}</span>
+                            </label>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endfor %}
                 </div>
+                <p class="checkin-hint">As-needed medications are recorded with flare ups on the <a href="/log">Log</a> page.</p>
+                {% else %}
+                <p class="checkin-hint">No regular medications yet. Add them on the <a href="/medications">Medications</a> page to tick them off here.</p>
+                {% endif %}
             </div>
+
+            <!-- Notes -->
             <div class="checkin-form-group">
-                <label>Exercise Today</label>
-                <div>
-                    <select name="sleep_dropdown" id="sleep_dropdown">
-                        <option value="0hrs">0 hours</option>
-                        <option value="0-1hrs">0-1 hours</option>
-                        <option value="1-2hrs">1-2 hours</option>
-                        <option value="2-3hrs">2-3 hours</option>
-                        <option value="3-4hrs">3-4 hours</option>
-                        <option value="4-5hrs">4-5 hours</option>
-                        <option value="5+hrs">5+ hours</option>
-                    </select>
-                </div>
+                <label class="checkin-label" for="notes">Notes <span class="optional-note">(optional)</span></label>
+                <textarea id="notes" name="notes" maxlength="2000" class="trigger-input"
+                          placeholder="Anything else about today: symptoms, what helped, what made it worse...">{{ existing.notes if existing else '' }}</textarea>
             </div>
+
+            <div class="checkin-form-group checkin-actions">
+                <button type="submit" class="add-condition-btn">{{ 'Update Check-In' if existing else 'Save Check-In' }}</button>
+            </div>
+        </form>
+
+        <div class="summary-section">
+            <h3>Recent Check-Ins</h3>
+            {% if recent %}
+            <table class="summary-table">
+                <thead>
+                    <tr>
+                        <th>Day</th>
+                        <th>Pain</th>
+                        <th>Energy</th>
+                        <th>Mood</th>
+                        <th>Sleep</th>
+                        <th>Exercise</th>
+                        <th>Medications</th>
+                        <th>Notes</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for c in recent %}
+                    <tr>
+                        <td>{{ c.date_display }}</td>
+                        <td>{{ c.pain if c.pain is not none else '-' }}</td>
+                        <td>{{ c.energy if c.energy is not none else '-' }}</td>
+                        <td>{{ c.mood or '-' }}</td>
+                        <td>
+                            {{ c.sleep_hours or '-' }}
+                            {% if c.sleep_quality %}<br><span class="optional-note">{{ c.sleep_quality }}</span>{% endif %}
+                        </td>
+                        <td>{{ c.exercise or '-' }}</td>
+                        <td>{{ c.meds_summary or '-' }}</td>
+                        <td>{{ c.notes or '-' }}</td>
+                        <td class="action-cell">
+                            <a class="edit-btn edit-link" href="{{ url_for('checkin', date=c.date) }}">Edit</a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <p class="no-data">No check-ins yet. Your first one will show up here.</p>
+            {% endif %}
         </div>
     </main>
 
@@ -123,7 +273,44 @@
         <p>&copy; 2026 Spoonie. All rights reserved.</p>
     </footer>
 
-    <script src="script.js"></script>
+    <script>
+        // Sliders: show the number as it moves, and only submit once touched
+        document.querySelectorAll('.checkin-slider input[type="range"]').forEach(function(slider) {
+            var display = document.getElementById('val-' + slider.dataset.name);
+            function paint() {
+                var pct = (slider.value - slider.min) / (slider.max - slider.min) * 100;
+                slider.style.setProperty('--fill', pct + '%');
+            }
+            slider.addEventListener('input', function() {
+                slider.name = slider.dataset.name;
+                slider.classList.remove('unset');
+                display.textContent = slider.value;
+                paint();
+            });
+            paint();
+        });
+
+        // Choice pills: clicking the selected one again clears it (so answers stay optional)
+        document.querySelectorAll('.choice-pill input[type="radio"]').forEach(function(radio) {
+            radio.dataset.wasChecked = radio.checked ? '1' : '';
+            radio.addEventListener('click', function() {
+                if (radio.dataset.wasChecked) {
+                    radio.checked = false;
+                }
+                document.querySelectorAll('input[name="' + radio.name + '"]').forEach(function(r) {
+                    r.dataset.wasChecked = r.checked ? '1' : '';
+                });
+            });
+        });
+
+        // Changing the day loads that day's check-in (if there is one)
+        var dateInput = document.getElementById('checkin_date');
+        dateInput.addEventListener('change', function() {
+            if (dateInput.value && dateInput.value <= dateInput.max) {
+                window.location = '/checkin?date=' + encodeURIComponent(dateInput.value);
+            }
+        });
+    </script>
     <script>
         setTimeout(function() {
             document.querySelectorAll('.flash-message').forEach(function(el) {
