@@ -23,8 +23,13 @@
         <nav>
             <a href="/"><img src="/static/images/spoonielogo.png" alt="Spoonie" class="websitelogo" height="80"></a>
         </nav>
+        {% if session.get('user_id') %}
+        <button type="button" class="nav-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="site-nav">
+            <span></span><span></span><span></span>
+        </button>
+        {% endif %}
 
-        <div class="topnav">
+        <div class="topnav" id="site-nav">
             <div class="nav-left">
                 <a class="notactive_page" href="/">Home</a>
                 {% if session.get('user_id') %}
@@ -212,17 +217,30 @@
         <p>&copy; 2026 Spoonie. All rights reserved.</p>
     </footer>
 
-    <script src="script.js"></script>
+    <script src="/static/script.js"></script>
     <script>
         function toggleEditFlareup(id) {
             const form = document.getElementById('edit-flareup-' + id);
             form.style.display = form.style.display === 'none' ? '' : 'none';
         }
 
+        // Latest allowed time = now in the user's local time (toISOString would give UTC)
         const now = new Date();
-        const maxDateTime = now.toISOString().slice(0, 16);
-        document.getElementById('flare_up_begun').max = maxDateTime;
-        document.getElementById('flare_up_end').max = maxDateTime;
+        const localNow = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+        const maxDateTime = localNow.toISOString().slice(0, 16);
+        document.querySelectorAll('input[name="flare_up_begun"], input[name="flare_up_end"]').forEach(el => {
+            el.max = maxDateTime;
+        });
+
+        // The end time can't be before the start time (on the new form and every edit form)
+        document.querySelectorAll('form').forEach(form => {
+            const begun = form.querySelector('input[name="flare_up_begun"]');
+            const ended = form.querySelector('input[name="flare_up_end"]');
+            if (!begun || !ended) return;
+            const syncMin = () => { ended.min = begun.value || ''; };
+            begun.addEventListener('change', syncMin);
+            syncMin();
+        });
 
         document.querySelectorAll('.datetime').forEach(el => {
             const rawDate = el.dataset.time;

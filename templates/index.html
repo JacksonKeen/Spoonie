@@ -23,9 +23,14 @@
         <nav>
             <a href="/"><img src="/static/images/spoonielogo.png" alt="Spoonie Logo" class="websitelogo" height="80"></a>
         </nav>
+        {% if session.get('user_id') %}
+        <button type="button" class="nav-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="site-nav">
+            <span></span><span></span><span></span>
+        </button>
+        {% endif %}
 
         <!-- _______________________ nav bar _______________________ -->
-        <div class="topnav">
+        <div class="topnav" id="site-nav">
             <div class="nav-left">
                 <a class="active_page" href="/">Home</a>
                 {% if session.get('user_id') %}
@@ -47,7 +52,6 @@
                     </div>
                 </div>
                 {% else %}
-                <a class="notactive_page" href="signup">SignUp</a>
                 <a class="notactive_page" href="signin">SignIn</a>
                 {% endif %}
             </div>
@@ -69,14 +73,14 @@
             <!-- _______________________ navigation buttons _______________________ -->
             <div class="button_links_collection">
                 <div>
-                    <a href="{% if session.get('user_id') %}conditions{% else %}signup{% endif %}">
+                    <a href="{% if session.get('user_id') %}conditions{% else %}signin{% endif %}">
                         <button class="index_button_links">
                             <p class="symbol_index_button">➕</p>
                             <p>Manage and View Your Chronic Condtions</p>
                         </button>
                     </a>
 
-                    <a href="{% if session.get('user_id') %}medications{% else %}signup{% endif %}">
+                    <a href="{% if session.get('user_id') %}medications{% else %}signin{% endif %}">
                         <button class="index_button_links">
                             <p class="symbol_index_button">💊</p>
                             <p>Manage Your Daily and Flare Up Medications</p>
@@ -85,14 +89,14 @@
                 </div>
 
                 <div>
-                    <a href="{% if session.get('user_id') %}log{% else %}signup{% endif %}">
+                    <a href="{% if session.get('user_id') %}log{% else %}signin{% endif %}">
                         <button class="index_button_links">
                             <p class="symbol_index_button">📋</p>
                             <p>Log Your Chronic Flare Ups</p>
                         </button>
                     </a>
 
-                    <a href="{% if session.get('user_id') %}checkin{% else %}signup{% endif %}">
+                    <a href="{% if session.get('user_id') %}checkin{% else %}signin{% endif %}">
                         <button class="index_button_links">
                             <p class="symbol_index_button">📈</p>
                             <p>Check-In Daily to Monitor Your Health and Wellbeing</p>
@@ -101,14 +105,14 @@
                 </div>
 
                 <div>
-                    <a href="{% if session.get('user_id') %}summary{% else %}signup{% endif %}">
+                    <a href="{% if session.get('user_id') %}summary{% else %}signin{% endif %}">
                         <button class="index_button_links">
                             <p class="symbol_index_button">📄</p>
                             <p>View a Summary of Your Condtions and Episodes</p>
                         </button>
                     </a>
 
-                    <a href="{% if session.get('user_id') %}contact{% else %}signup{% endif %}">
+                    <a href="{% if session.get('user_id') %}contact{% else %}signin{% endif %}">
                         <button class="index_button_links">
                             <p class="symbol_index_button">📧</p>
                             <p>Contact the Developer for Queries or Suggestions</p>
@@ -127,7 +131,7 @@
         <p>&copy; 2026 Spoonie. All rights reserved.</p>
     </footer>
 
-    <script src="script.js"></script>
+    <script src="/static/script.js"></script>
     <script>
         setTimeout(function() {
             document.querySelectorAll('.flash-message').forEach(function(el) {

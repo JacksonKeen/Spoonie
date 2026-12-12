@@ -9,11 +9,12 @@ body {
     overflow-x: hidden;
 }
 
+/* The header sticks to the top but stays in the page flow, so content always starts
+   right below it (no guessing the header's height with a big top margin). */
 header {
-  position: fixed;
+  position: sticky;
   top: 0;
-  left: 0;
-  width: 100%;
+  margin: 0 -1vw;
   z-index: 1000;
   background-color: #2a7183;
   background-image: url('/static/images/header_image.png');
@@ -41,7 +42,7 @@ header {
 
 main {
     flex: 1;
-    margin-top: max(18vh, 120px);
+    margin-top: 3vh;
 }
 
 
@@ -50,7 +51,7 @@ main {
 /* nav bar */
 .topnav {
     background-color:#2BB3A3;
-    height: 5vh;
+    min-height: max(5vh, 40px);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -153,10 +154,6 @@ main {
     margin: 0;
     padding-left: 1vw;
     padding-right: 1vw;
-}
-
-.welcome_name_div {
-    
 }
 
 .spoonie_description_txt {
@@ -1149,138 +1146,306 @@ section h2 {
 
 
 /* ===== RESPONSIVE ===== */
-@media (max-width: 768px) {
 
-    main {
-        margin-top: max(22vh, 125px);
-        padding-bottom: 3vh;
+/* Hamburger button: hidden on wide screens, shown when the menu collapses */
+.nav-toggle {
+    display: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    width: 44px;
+    height: 44px;
+    padding: 10px;
+    margin-right: 12px;
+    border: none;
+    border-radius: 10px;
+    background-color: rgba(255, 255, 255, 0.18);
+    cursor: pointer;
+}
+
+.nav-toggle span {
+    display: block;
+    height: 3px;
+    border-radius: 2px;
+    background-color: #fafafa;
+    transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+/* Turn the three lines into an X while the menu is open */
+body.nav-open .nav-toggle span:nth-child(1) { transform: translateY(8px) rotate(45deg); }
+body.nav-open .nav-toggle span:nth-child(2) { opacity: 0; }
+body.nav-open .nav-toggle span:nth-child(3) { transform: translateY(-8px) rotate(-45deg); }
+
+.nav-toggle:focus-visible,
+.dropdown-toggle:focus-visible {
+    outline: 3px solid #fafafa;
+    outline-offset: 2px;
+}
+
+/* Account menu also opens on tap / keyboard (see static/script.js) */
+.dropdown.open .dropdown-menu {
+    display: block;
+}
+
+/* Mobile-only label for pages without their own nav link (e.g. My Account) */
+.nav-current {
+    display: none;
+}
+
+/* ---- Phones and small tablets ---- */
+@media (max-width: 900px) {
+    .nav-toggle ~ .topnav .nav-left > .nav-current {
+        display: inline-block;
     }
 
-    /* Nav — flatten into one row of equal-width links so it always fits on one line */
-    .topnav {
-        height: auto;
-        min-height: 5vh;
-        padding: 6px 1.5vw;
-        gap: 2px;
+    /* Logo on the first row; the green bar fills the second row and the
+       menu button sits on top of the bar's right-hand end */
+    header {
+        display: grid;
+        grid-template-columns: 1fr auto;
     }
 
-    .nav-left, .nav-right {
-        display: contents;
-    }
-
-    .active_page, .notactive_page, .dropdown {
-        flex: 1 1 0;
+    header nav {
+        grid-column: 1 / -1;
+        grid-row: 1;
         min-width: 0;
     }
 
-    .active_page, .notactive_page {
-        display: block;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        font-size: 12px;
-        letter-spacing: -0.3px;
-        padding-left: 2px;
-        padding-right: 2px;
+    .nav-toggle {
+        grid-column: 2;
+        grid-row: 2;
+        align-self: start;
+        z-index: 1;
+        margin: 6px 12px 0 0;
     }
 
+    .topnav {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+
+    /* Keep the links clear of the menu button */
+    .nav-toggle ~ .topnav {
+        padding-right: 68px;
+    }
+
+    .websitelogo {
+        height: 60px;
+        max-height: 60px;
+        max-width: 60vw;
+        margin-left: 12px;
+    }
+
+    .nav-toggle {
+        display: flex;
+    }
+
+    /* The green bar always stays visible, full width under the logo */
+    .topnav {
+        flex-basis: 100%;
+        height: auto;
+        min-height: 44px;
+        padding: 6px 12px;
+        gap: 8px;
+    }
+
+    .nav-left,
+    .nav-right {
+        gap: 4px;
+    }
+
+    .active_page,
+    .notactive_page,
     .dropdown-toggle {
-        display: block;
-        width: 100%;
-        box-sizing: border-box;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        font-size: 12px;
-        letter-spacing: -0.3px;
+        font-size: 15px;
+        padding: 6px 14px;
+        border-radius: 8px;
     }
 
-    /* Index buttons — stack to single column */
+    /* Signed in (the page has a menu button): the bar shows only the current page
+       until the menu is opened */
+    .nav-toggle ~ .topnav .nav-left > :not(.active_page),
+    .nav-toggle ~ .topnav .nav-right {
+        display: none;
+    }
+
+    /* Menu open: the green bar grows into the full list of links */
+    body.nav-open .nav-toggle ~ .topnav {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 8px 12px 12px;
+        max-height: calc(100vh - 80px);
+        overflow-y: auto;
+    }
+
+    body.nav-open .nav-toggle ~ .topnav .nav-left,
+    body.nav-open .nav-toggle ~ .topnav .nav-right {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 2px;
+    }
+
+    body.nav-open .nav-toggle ~ .topnav .nav-left > * {
+        display: block;
+    }
+
+    /* First row shares its line with the close button */
+    body.nav-open .nav-toggle ~ .topnav .nav-left > :first-child {
+        margin-right: 56px;
+    }
+
+    /* The Account pill only labels the collapsed bar; the open menu already lists My Account */
+    body.nav-open .nav-toggle ~ .topnav .nav-left > .nav-current {
+        display: none;
+    }
+
+    body.nav-open .nav-toggle ~ .topnav .nav-right {
+        margin-top: 6px;
+        padding-top: 6px;
+        border-top: 1px solid rgba(255, 255, 255, 0.4);
+    }
+
+    body.nav-open .nav-toggle ~ .topnav .active_page,
+    body.nav-open .nav-toggle ~ .topnav .notactive_page {
+        text-align: left;
+        font-size: 17px;
+        padding: 11px 14px;
+    }
+
+    /* Account links are listed straight in the open menu, no hover needed */
+    body.nav-open .nav-toggle ~ .topnav .dropdown-toggle {
+        display: block;
+        background: none;
+        text-align: left;
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        opacity: 0.85;
+        padding: 6px 14px 2px;
+        cursor: default;
+    }
+
+    body.nav-open .nav-toggle ~ .topnav .dropdown-menu {
+        display: block;
+        position: static;
+        background: none;
+        box-shadow: none;
+        min-width: 0;
+    }
+
+    body.nav-open .nav-toggle ~ .topnav .dropdown-menu a {
+        font-size: 17px;
+        padding: 11px 14px;
+        border-radius: 8px;
+    }
+}
+
+/* ---- Phones ---- */
+@media (max-width: 768px) {
+    .index_page {
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    header {
+        margin: 0 -12px;
+    }
+
+    main {
+        margin-top: 16px;
+        padding-bottom: 24px;
+    }
+
+    .topPageHeadings {
+        font-size: 1.6rem;
+    }
+
+    /* Messages: full width under the header instead of a narrow box at the side */
+    .flash-container {
+        top: 84px;
+        left: 12px;
+        right: 12px;
+        max-width: none;
+    }
+
+    /* Home page: compact two-column grid of buttons */
+    .spoonie_description_txt h2 {
+        font-size: 1.5rem;
+        margin: 0.2em 0;
+    }
+
     .button_links_collection {
-        padding: 3vh 5vw;
+        padding: 14px;
+        border-radius: 20px;
+        gap: 12px;
     }
 
     .button_links_collection > div {
-        flex-direction: column;
-        align-items: center;
-        gap: 2vh;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        width: 100%;
+    }
+
+    .button_links_collection a {
+        display: block;
     }
 
     .index_button_links {
-        width: 80vw;
-        height: 18vh;
+        width: 100%;
+        height: 100%;
+        min-height: 140px;
+        padding: 10px 8px;
+        font-size: 14px;
+        border-radius: 18px;
+    }
+
+    .index_button_links p {
+        margin: 4px 0;
     }
 
     .symbol_index_button {
         font-size: 2rem;
     }
 
-    /* Cards */
+    /* Cards and boxes: comfortable fixed padding instead of tiny vw-based padding */
     .add_condition,
     .add_log_display,
+    .add_checkin_display,
     .all_log_display,
     .all_condition_display,
-    .summary-section {
-        padding: 16px;
-        max-width: 100%;
-    }
-
-    /* Tables — scroll at the table level */
-    .summary-table {
-        display: block;
-        overflow-x: auto;
-        white-space: nowrap;
-        width: 100%;
-        min-width: unset;
-    }
-
-    .summary-table td {
-        white-space: normal;
-        min-width: 100px;
-    }
-
-    /* Forms */
-    .add_log_display input[type="datetime-local"],
-    .add_log_display textarea,
-    .auth-input,
-    .signin_signup_content input {
-        font-size: 16px; /* prevents iOS zoom on focus */
-    }
-
-    /* Condition checkboxes */
-    .condition-checkboxes {
-        max-height: 30vh;
-    }
-
-    /* Sign in/up */
-    .signin_signup_box {
-        max-width: 95vw;
-    }
-
+    .summary-section,
     .signin_signup_content {
         padding: 16px;
-    }
-
-    /* Account/summary info */
-    .summary-container {
-        gap: 1.5vh;
-    }
-
-
-    /* inline edit forms */
-    .inline-edit-form {
-        padding: 12px;
-    }
-
-    /* Prevent any card content overflowing */
-    .individual_flareup,
-    .individual_condition_trigger {
-        width: 100%;
         max-width: 100%;
+    }
+
+    .signin_signup_box {
+        max-width: 100%;
+    }
+
+    .inline-edit-form {
+        padding: 12px 4px;
+        border-radius: 0;
+    }
+
+    .inline-edit-actions {
+        gap: 8px;
+    }
+
+    /* 16px text in form fields stops iPhones zooming in when a field is tapped */
+    input,
+    select,
+    textarea {
+        font-size: 16px;
     }
 
     .trigger-input,
+    .med-input,
+    #condition-search,
     .add_log_display input[type="datetime-local"],
-    .add_log_display textarea,
-    #condition-search {
+    .add_log_display textarea {
         width: 100%;
         max-width: 100%;
     }
@@ -1288,68 +1453,185 @@ section h2 {
     .condition-item {
         word-break: break-word;
     }
+
+    .condition-checkboxes {
+        max-height: 35vh;
+    }
+
+    /* Bigger tap targets for buttons */
+    .add-condition-btn,
+    .download-btn,
+    .add_log_display button[type="submit"] {
+        min-height: 44px;
+    }
+
+    .checkin-actions .add-condition-btn,
+    .add_log_display button[type="submit"] {
+        width: 100%;
+    }
+
+    .choice-pill span {
+        padding: 9px 14px;
+    }
+
+    .checkin-slider input[type="range"]::-webkit-slider-thumb {
+        width: 28px;
+        height: 28px;
+    }
+
+    .period-controls select,
+    .period-controls input[type="date"] {
+        flex: 1 1 100%;
+    }
+
+    /* Same tap height for dropdowns as for text boxes */
+    select {
+        -webkit-appearance: none;
+        appearance: none;
+        min-height: 44px;
+        padding: 8px 38px 8px 12px;
+        border: 2px solid #1b766c;
+        border-radius: 10px;
+        color: #222;
+        background-color: #fafafa;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%231b766c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 12px center;
+    }
+
+    /* Tighter spacing between stacked sections */
+    .summary-container {
+        gap: 16px;
+    }
+
+    .summary-section {
+        margin-top: 16px;
+    }
+
+    .summary-container .summary-section {
+        margin-top: 0;
+    }
+
+    /* ---- Tables become a stack of cards: one card per row, each value labelled ---- */
+    .summary-table,
+    .summary-table tbody,
+    .summary-table tr,
+    .summary-table td {
+        display: block;
+        width: 100%;
+    }
+
+    /* Column headings are hidden visually but kept for screen readers */
+    .summary-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+
+    .summary-table tr,
+    .summary-table tr:nth-child(even),
+    .summary-table tr:hover {
+        background-color: #fafafa;
+        border: 1px solid #2BB3A3;
+        border-radius: 12px;
+        padding: 4px 12px;
+        margin-bottom: 10px;
+    }
+
+    .summary-table td {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 0;
+        border-bottom: 1px solid #e1eeec;
+        text-align: left;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .summary-table td:last-child {
+        border-bottom: none;
+    }
+
+    .summary-table td .cell-value {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .summary-table td::before {
+        content: attr(data-label);
+        flex: 0 0 40%;
+        text-align: left;
+        font-weight: 700;
+        color: #1b766c;
+    }
+
+    /* Cells without a label (e.g. the edit forms) use the full width */
+    .summary-table td:not([data-label]) {
+        display: block;
+        text-align: left;
+    }
+
+    .summary-table td:not([data-label])::before {
+        content: none;
+    }
+
+    /* Edit / Stop / Delete buttons: full row of easy-to-tap buttons */
+    .summary-table td.action-cell {
+        justify-content: flex-start;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-top: 10px;
+    }
+
+    .summary-table td.action-cell::before {
+        content: none;
+    }
+
+    .action-cell .edit-btn,
+    .action-cell .stop-btn,
+    .action-cell .delete-btn,
+    .action-cell form {
+        margin-right: 0;
+    }
+
+    .action-cell .edit-btn,
+    .action-cell .stop-btn,
+    .action-cell .delete-btn {
+        width: auto;
+        min-width: 80px;
+        min-height: 40px;
+        padding: 8px 16px;
+        font-size: 14px;
+    }
 }
 
-@media (max-width: 480px) {
-
-    main {
-        margin-top: max(26vh, 130px);
-    }
-
-    .websitelogo {
-        font-size: 1.1rem;
-        padding-left: 3vw;
-    }
-
-    .active_page, .notactive_page {
-        font-size: 10px;
-        letter-spacing: -0.4px;
-        padding-left: 1px;
-        padding-right: 1px;
-    }
-
-    .dropdown-toggle {
-        font-size: 10px;
-        letter-spacing: -0.4px;
+/* ---- Small phones ---- */
+@media (max-width: 380px) {
+    .button_links_collection > div {
+        grid-template-columns: 1fr;
     }
 
     .index_button_links {
-        width: 90vw;
-        height: 16vh;
+        min-height: 110px;
     }
 
-    .summary-table th,
-    .summary-table td {
-        padding: 7px 8px;
-        font-size: 13px;
-    }
-
-    .flareup-actions {
-        flex-wrap: wrap;
+    .summary-table td::before {
+        flex-basis: 45%;
     }
 }
 
-/* Short viewports (landscape phones, small browser windows) — shrink the
-   fixed header itself instead of just pushing content further down */
+/* ---- Short screens (phones held sideways): smaller header ---- */
 @media (max-height: 500px) {
     .websitelogo {
-        height: 50px;
-        max-height: 50px;
+        height: 44px;
+        max-height: 44px;
     }
 
-    .topnav {
-        height: auto;
-        min-height: 34px;
-        padding-top: 4px;
-        padding-bottom: 4px;
-    }
-
-    main {
-        margin-top: 100px;
-    }
-
-    .index_button_links {
-        height: auto;
-        min-height: 90px;
+    .flash-container {
+        top: 60px;
     }
 }

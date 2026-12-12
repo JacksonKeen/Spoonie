@@ -23,8 +23,13 @@
         <nav>
             <a href="/"><img src="/static/images/spoonielogo.png" alt="Spoonie" class="websitelogo" height="80"></a>
         </nav>
+        {% if session.get('user_id') %}
+        <button type="button" class="nav-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="site-nav">
+            <span></span><span></span><span></span>
+        </button>
+        {% endif %}
 
-        <div class="topnav">
+        <div class="topnav" id="site-nav">
             <div class="nav-left">
                 <a class="notactive_page" href="/">Home</a>
                 {% if session.get('user_id') %}
@@ -60,7 +65,7 @@
             <!-- determine what time period you want the download period to cover -->
             <form action="/download_summary" method="get" class="summary-section period-form">
                 <h3>Download a PDF Health Summary</h3>
-                <p class="period-note">All of your conditions are always included. The period only filters the flare up log.</p>
+                <p class="period-note">All of your conditions are always included. The period filters the flare up log and your daily check-ins, which include graphs of your pain, energy, mood and sleep.</p>
 
                 <div class="period-controls">
                     <label for="period">Period of Displayed Data on PDF:</label>
@@ -159,7 +164,7 @@
         <p>&copy; 2026 Spoonie. All rights reserved.</p>
     </footer>
 
-    <script src="script.js"></script>
+    <script src="/static/script.js"></script>
     <script>
         // Show the date pickers only when "Custom range" is chosen
         (function() {

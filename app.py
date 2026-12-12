@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, send_file
+from flask import Flask, render_template, request, redirect, url_for, session, flash, send_file
 from werkzeug.security import generate_password_hash, check_password_hash
 import sqlite3
 import re
@@ -10,7 +10,12 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable, Image
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable, Image, KeepTogether
+from reportlab.graphics.shapes import Drawing, String
+from reportlab.graphics.charts.lineplots import LinePlot
+from reportlab.graphics.charts.legends import Legend
+from reportlab.graphics.widgets.markers import makeMarker
+from xml.sax.saxutils import escape as xml_escape
 
 app = Flask(__name__)
 
@@ -405,9 +410,10 @@ def log():
         conn = get_user_conn()
         cursor = conn.cursor()
 
-        # Fetch flare ups
+        # Fetch flare ups, newest first
         cursor.execute(
-            'SELECT id, begin_time, end_time, flareup_comment FROM flare_ups WHERE user_id = ?',
+            'SELECT id, begin_time, end_time, flareup_comment FROM flare_ups WHERE user_id = ? '
+            'ORDER BY begin_time DESC, id DESC',
             (session['user_id'],)
         )
         rows = cursor.fetchall()
@@ -464,18 +470,31 @@ def log():
     )
 
 # handles the flare up logs into the database
+def validate_flare_up_times(begin_raw, end_raw):
+    """Check a flare up's start/end times. Returns (begin, end, error) with times as 'YYYY-MM-DDTHH:MM'."""
+    if not begin_raw or not end_raw:
+        return None, None, 'Please provide both start and end times.'
+    try:
+        begin = datetime.fromisoformat(begin_raw.strip())
+        end = datetime.fromisoformat(end_raw.strip())
+    except ValueError:
+        return None, None, 'Please enter valid start and end times.'
+    if end < begin:
+        return None, None, 'The flare up can’t end before it starts. Please check the end time.'
+    return begin.strftime('%Y-%m-%dT%H:%M'), end.strftime('%Y-%m-%dT%H:%M'), None
+
+
 @app.route('/log_flareups', methods=['POST'])
 def log_flareups():
     if not session.get('user_id'):
         flash('Please sign in to log flare ups.', 'error')
         return redirect('/signup')
 
-    begin_time = request.form.get('flare_up_begun')
-    end_time = request.form.get('flare_up_end')
     comment = request.form.get('flareup_information', '')
-
-    if not begin_time or not end_time:
-        flash('Please provide both start and end times.', 'error')
+    begin_time, end_time, time_error = validate_flare_up_times(
+        request.form.get('flare_up_begun'), request.form.get('flare_up_end'))
+    if time_error:
+        flash(time_error, 'error')
         return redirect('/log')
 
     selected_condition_ids = request.form.getlist('condition_ids')
@@ -758,7 +777,8 @@ def resolve_period(args):
     period = args.get('period', 'all')
 
     if period in PERIOD_PRESETS:
-        return today - timedelta(days=PERIOD_PRESETS[period]), today, None
+        # "Last 7 days" = today plus the 6 days before it
+        return today - timedelta(days=PERIOD_PRESETS[period] - 1), today, None
     if period == 'custom':
         try:
             start = date.fromisoformat(args.get('start', ''))
@@ -769,6 +789,312 @@ def resolve_period(args):
             return None, None, 'The start date must be on or before the end date.'
         return start, end, None
     return None, None, None
+
+
+PAIN_COLOUR = colors.HexColor('#c0392b')
+ENERGY_COLOUR = colors.HexColor('#1b766c')
+MOOD_COLOUR = colors.HexColor('#6b4fa3')
+SLEEP_COLOUR = colors.HexColor('#2a7183')
+
+
+def safe_text(value, fallback='-'):
+    """Escape user-entered text for a reportlab Paragraph (which treats < and & as markup)."""
+    if value is None or value == '':
+        return fallback
+    return xml_escape(str(value)).replace('\n', '<br/>')
+
+
+def format_date_of_birth(value):
+    """'1995-04-12' -> '12 April 1995 (age 31)', or 'Not provided'."""
+    try:
+        dob = date.fromisoformat(value or '')
+    except ValueError:
+        return 'Not provided'
+    today = date.today()
+    age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    return f"{dob.strftime('%d %B %Y')} (age {age})"
+
+
+def make_line_chart(series, first_day, last_day, y_min, y_max, y_step, width, height=200, y_note=None):
+    """Line chart of daily values.
+
+    series: list of (label, colour, [(date, value), ...]).
+    Days without a value leave a gap in the line instead of joining across missing days.
+    """
+    drawing = Drawing(width, height)
+    plot = LinePlot()
+    plot.x, plot.y = 36, 30
+    plot.width, plot.height = width - 50, height - 62
+
+    x_start, x_end = first_day.toordinal(), last_day.toordinal()
+    if x_start == x_end:
+        x_start, x_end = x_start - 1, x_end + 1
+    span = x_end - x_start
+
+    # Split each series into runs of consecutive days so gaps aren't drawn as lines
+    data, line_colours = [], []
+    for _, colour, points in series:
+        run = []
+        for d, v in points:
+            x = d.toordinal()
+            if run and x - run[-1][0] > 1:
+                data.append(run)
+                line_colours.append(colour)
+                run = []
+            run.append((x, v))
+        if run:
+            data.append(run)
+            line_colours.append(colour)
+
+    if not data:
+        return None
+
+    plot.data = data
+    marker_size = 3.5 if span <= 45 else 2.5 if span <= 120 else 1.5
+    for i, colour in enumerate(line_colours):
+        plot.lines[i].strokeColor = colour
+        plot.lines[i].strokeWidth = 1.6
+        plot.lines[i].symbol = makeMarker('FilledCircle', size=marker_size)
+        plot.lines[i].symbol.fillColor = colour
+        plot.lines[i].symbol.strokeColor = colour
+
+    # X axis: dates, about 6 evenly spaced labels
+    plot.xValueAxis.valueMin = x_start
+    plot.xValueAxis.valueMax = x_end
+    tick_step = max(1, -(-span // 6))  # whole days between labels, about 6 labels
+    plot.xValueAxis.valueSteps = list(range(x_start, x_end + 1, tick_step))
+    date_format = '%d %b' if span <= 200 else '%b %Y'
+    plot.xValueAxis.labelTextFormat = lambda v: date.fromordinal(int(v)).strftime(date_format)
+    plot.xValueAxis.labels.fontName = 'Helvetica'
+    plot.xValueAxis.labels.fontSize = 7.5
+    plot.xValueAxis.labels.fillColor = colors.HexColor('#444444')
+    plot.xValueAxis.strokeColor = colors.HexColor('#999999')
+
+    # Y axis: fixed scale so charts from different periods are comparable
+    plot.yValueAxis.valueMin = y_min
+    plot.yValueAxis.valueMax = y_max
+    plot.yValueAxis.valueStep = y_step
+    plot.yValueAxis.labelTextFormat = '%d'
+    plot.yValueAxis.labels.fontName = 'Helvetica'
+    plot.yValueAxis.labels.fontSize = 7.5
+    plot.yValueAxis.labels.fillColor = colors.HexColor('#444444')
+    plot.yValueAxis.strokeColor = colors.HexColor('#999999')
+    plot.yValueAxis.visibleGrid = True
+    plot.yValueAxis.gridStrokeColor = colors.HexColor('#e2e2e2')
+    plot.yValueAxis.gridStrokeWidth = 0.5
+    plot.yValueAxis.gridStart = plot.x
+    plot.yValueAxis.gridEnd = plot.x + plot.width
+    drawing.add(plot)
+
+    # Legend across the top
+    legend = Legend()
+    legend.alignment = 'right'
+    legend.x = plot.x
+    legend.y = height - 8
+    legend.columnMaximum = 1
+    legend.deltax = 95
+    legend.dx = 10
+    legend.dy = 6
+    legend.fontSize = 8.5
+    legend.fontName = 'Helvetica'
+    legend.strokeColor = None
+    legend.swdx = 6
+    legend.colorNamePairs = [(colour, label) for label, colour, points in series if points]
+    drawing.add(legend)
+
+    if y_note:
+        drawing.add(String(width - 4, height - 14, y_note, fontName='Helvetica', fontSize=7.5,
+                           fillColor=colors.HexColor('#666666'), textAnchor='end'))
+    return drawing
+
+
+def build_checkin_section(cursor, user_id, start, end, styles):
+    """Flowables for the Daily Check-Ins part of the summary PDF."""
+    heading_style, sub_heading_style, cell_style, small_cell_style, header_cell_style, small_header_style, \
+        make_table_style, usable_width = styles
+
+    sql = '''SELECT id, checkin_date, pain, energy, mood, sleep_hours, sleep_quality, exercise, notes
+             FROM checkins WHERE user_id = ?'''
+    params = [user_id]
+    if start:
+        sql += ' AND checkin_date BETWEEN ? AND ?'
+        params += [start.isoformat(), end.isoformat()]
+    cursor.execute(sql + ' ORDER BY checkin_date', params)
+    rows = cursor.fetchall()
+
+    heading = Paragraph('Daily Check-Ins', heading_style)
+    if not rows:
+        return [heading, Paragraph(
+            'No check-ins recorded in this period.' if start else 'No check-ins recorded yet.', cell_style)]
+    elements = []
+
+    checkins = [{
+        'id': r[0], 'date': date.fromisoformat(r[1]), 'pain': r[2], 'energy': r[3], 'mood': r[4],
+        'sleep_hours': r[5], 'sleep_quality': r[6], 'exercise': r[7], 'notes': r[8],
+    } for r in rows]
+
+    # Medication records for these check-ins
+    ids = [c['id'] for c in checkins]
+    placeholders = ','.join('?' * len(ids))
+    cursor.execute(f'''
+        SELECT cm.checkin_id, m.name, cm.status
+        FROM checkin_medications cm
+        JOIN medications m ON m.id = cm.medication_id AND m.user_id = ?
+        WHERE cm.checkin_id IN ({placeholders})
+        ORDER BY m.name COLLATE NOCASE
+    ''', [user_id, *ids])
+    meds_by_checkin, med_totals = {}, {}
+    for checkin_id, name, status in cursor.fetchall():
+        meds_by_checkin.setdefault(checkin_id, []).append((name, status))
+        med_totals.setdefault(name, {'taken': 0, 'partly': 0, 'missed': 0})[status] += 1
+
+    first_day = start or checkins[0]['date']
+    last_day = end or checkins[-1]['date']
+    days_in_period = (last_day - first_day).days + 1
+
+    def values(key):
+        return [c[key] for c in checkins if c[key] is not None]
+
+    def avg(vals):
+        return f'{sum(vals) / len(vals):.1f}' if vals else '-'
+
+    # ---- Overview ----
+    pain, energy, mood, sleep_q = values('pain'), values('energy'), values('mood'), values('sleep_quality')
+    overview = [
+        ('Check-ins recorded', f'{len(checkins)} of {days_in_period} day{"s" if days_in_period != 1 else ""} in this period'),
+    ]
+    if pain:
+        overview.append(('Pain (0–10)',
+                         f'Average {avg(pain)} · lowest {min(pain)} · highest {max(pain)} · '
+                         f'{sum(1 for v in pain if v >= 7)} day(s) at 7 or above'))
+    if energy:
+        overview.append(('Energy (0–10)',
+                         f'Average {avg(energy)} · lowest {min(energy)} · highest {max(energy)} · '
+                         f'{sum(1 for v in energy if v <= 3)} day(s) at 3 or below'))
+    if mood:
+        overview.append(('Mood (1–5)',
+                         f'Average {avg(mood)} ({MOOD_LABELS[round(sum(mood) / len(mood))]}) · '
+                         f'{sum(1 for v in mood if v <= 2)} low or very low day(s)'))
+    sleep_hours = values('sleep_hours')
+    if sleep_hours or sleep_q:
+        parts = []
+        if sleep_hours:
+            most_common = max(SLEEP_HOURS_OPTIONS, key=sleep_hours.count)
+            parts.append(f'Most often {most_common}')
+            short = sum(1 for v in sleep_hours if v in ('Less than 4 hours', '4-5 hours', '5-6 hours'))
+            parts.append(f'{short} night(s) under 6 hours')
+        if sleep_q:
+            parts.append(f'average quality {avg(sleep_q)} / 5')
+        overview.append(('Sleep', ' · '.join(parts)))
+    exercise = values('exercise')
+    if exercise:
+        overview.append(('Exercise / activity',
+                         ' · '.join(f'{opt}: {exercise.count(opt)}' for opt in EXERCISE_OPTIONS if exercise.count(opt))))
+    if med_totals:
+        taken = sum(t['taken'] for t in med_totals.values())
+        partly = sum(t['partly'] for t in med_totals.values())
+        missed = sum(t['missed'] for t in med_totals.values())
+        total = taken + partly + missed
+        overview.append(('Regular medications',
+                         f'{round(100 * taken / total)}% of recorded doses taken · '
+                         f'{partly} partly taken · {missed} missed'))
+
+    overview_table = Table(
+        [[Paragraph(f'<b>{k}</b>', cell_style), Paragraph(v, cell_style)] for k, v in overview],
+        colWidths=[1.7 * inch, usable_width - 1.7 * inch]
+    )
+    overview_table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('LINEBELOW', (0, 0), (-1, -1), 0.5, colors.HexColor('#2BB3A3')),
+    ]))
+    # Keep the section heading on the same page as the overview
+    elements.append(KeepTogether([heading, Paragraph('Overview', sub_heading_style), overview_table]))
+    elements.append(Spacer(1, 12))
+    # Charts start at the first check-in, so a long period with recent data isn't squashed to one edge
+    chart_first_day = max(first_day, checkins[0]['date'])
+    note = 'Gaps in a line are days with no check-in for that measure.'
+    if chart_first_day > first_day:
+        note += f" Graphs start at your first check-in in this period ({chart_first_day.strftime('%d %B %Y')})."
+    gap_note = Paragraph(f'<i>{note}</i>', small_cell_style)
+
+    # ---- Charts ----
+    pain_energy = make_line_chart(
+        [('Pain', PAIN_COLOUR, [(c['date'], c['pain']) for c in checkins if c['pain'] is not None]),
+         ('Energy', ENERGY_COLOUR, [(c['date'], c['energy']) for c in checkins if c['energy'] is not None])],
+        chart_first_day, last_day, 0, 10, 2, usable_width, y_note='0 = none · 10 = worst pain / full energy'
+    )
+    if pain_energy:
+        elements.append(KeepTogether([Paragraph('Pain and Energy Over Time', sub_heading_style), pain_energy, gap_note]))
+        elements.append(Spacer(1, 14))
+
+    mood_sleep = make_line_chart(
+        [('Mood', MOOD_COLOUR, [(c['date'], c['mood']) for c in checkins if c['mood'] is not None]),
+         ('Sleep quality', SLEEP_COLOUR, [(c['date'], c['sleep_quality']) for c in checkins if c['sleep_quality'] is not None])],
+        chart_first_day, last_day, 1, 5, 1, usable_width, height=170, y_note='1 = very low / very poor · 5 = very good'
+    )
+    if mood_sleep:
+        chart_block = [Paragraph('Mood and Sleep Quality Over Time', sub_heading_style), mood_sleep]
+        if not pain_energy:
+            chart_block.append(gap_note)
+        elements.append(KeepTogether(chart_block))
+        elements.append(Spacer(1, 14))
+
+    # ---- Medications taken ----
+    if med_totals:
+        med_rows = [[Paragraph(h, header_cell_style) for h in ('Medication', 'Taken', 'Partly taken', 'Missed', '% taken')]]
+        for name, t in sorted(med_totals.items(), key=lambda kv: kv[0].lower()):
+            total = t['taken'] + t['partly'] + t['missed']
+            med_rows.append([
+                Paragraph(safe_text(name), cell_style),
+                Paragraph(str(t['taken']), cell_style),
+                Paragraph(str(t['partly']), cell_style),
+                Paragraph(str(t['missed']), cell_style),
+                Paragraph(f'{round(100 * t["taken"] / total)}%', cell_style),
+            ])
+        med_table = Table(med_rows, colWidths=[2.3 * inch, 1.0 * inch, 1.1 * inch, 1.0 * inch, 1.1 * inch], repeatRows=1)
+        med_table.setStyle(make_table_style())
+        elements.append(KeepTogether([Paragraph('Regular Medications Taken', sub_heading_style), med_table]))
+        elements.append(Spacer(1, 12))
+
+    # ---- Day by day ----
+    status_short = {'taken': 'taken', 'partly': 'partly', 'missed': 'missed'}
+    day_rows = [[Paragraph(h, small_header_style) for h in
+                 ('Date', 'Pain', 'Energy', 'Mood', 'Sleep', 'Exercise', 'Medications', 'Notes')]]
+    for c in reversed(checkins):
+        sleep_bits = [c['sleep_hours'] or '']
+        if c['sleep_quality']:
+            sleep_bits.append(f"({SLEEP_QUALITY_LABELS[c['sleep_quality']].lower()})")
+        meds = meds_by_checkin.get(c['id'], [])
+        missed_or_partly = [f'{safe_text(n)}: {status_short[s]}' for n, s in meds if s != 'taken']
+        if meds and not missed_or_partly:
+            meds_text = 'All taken'
+        else:
+            meds_text = '<br/>'.join(missed_or_partly) or '-'
+        day_rows.append([
+            Paragraph(c['date'].strftime('%d %b %Y'), small_cell_style),
+            Paragraph(str(c['pain']) if c['pain'] is not None else '-', small_cell_style),
+            Paragraph(str(c['energy']) if c['energy'] is not None else '-', small_cell_style),
+            Paragraph(MOOD_LABELS.get(c['mood'], '-'), small_cell_style),
+            Paragraph(safe_text(' '.join(b for b in sleep_bits if b)), small_cell_style),
+            Paragraph(safe_text(c['exercise']), small_cell_style),
+            Paragraph(meds_text, small_cell_style),
+            Paragraph(safe_text(c['notes']), small_cell_style),
+        ])
+    day_table = Table(
+        day_rows,
+        colWidths=[0.85 * inch, 0.42 * inch, 0.58 * inch, 0.62 * inch, 0.95 * inch, 0.68 * inch, 0.98 * inch, 1.42 * inch],
+        repeatRows=1
+    )
+    day_style = make_table_style()
+    for cmd in (('TOPPADDING', (0, 0), (-1, -1), 4), ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('LEFTPADDING', (0, 0), (-1, -1), 4), ('RIGHTPADDING', (0, 0), (-1, -1), 4)):
+        day_style.add(*cmd)
+    day_table.setStyle(day_style)
+    elements.append(Paragraph('Day by Day', sub_heading_style))
+    elements.append(day_table)
+    return elements
 
 
 @app.route('/download_summary')
@@ -787,10 +1113,16 @@ def download_summary():
 
     # Get user info (excluding password)
     cursor.execute(
-        'SELECT first_name, last_name, email FROM users WHERE id = ?',
+        'SELECT first_name, last_name, email, date_of_birth FROM users WHERE id = ?',
         (session['user_id'],)
     )
     user = cursor.fetchone()
+    if not user:
+        # Signed in to an account that no longer exists
+        conn.close()
+        session.clear()
+        flash('Please sign in again.', 'error')
+        return redirect('/signin')
 
     # Get user conditions
     cursor.execute(
@@ -843,7 +1175,7 @@ def download_summary():
             period_dates = f"{start.strftime('%d %B %Y')} to {end.strftime('%d %B %Y')}"
     else:
         period_name = 'All time'
-        period_dates = 'All recorded flare ups'
+        period_dates = 'All records'
 
     # Create PDF in memory
     buffer = BytesIO()
@@ -864,6 +1196,13 @@ def download_summary():
     cell_style = ParagraphStyle('Cell', parent=styles['Normal'], fontSize=10, leading=13)
     header_cell_style = ParagraphStyle('HeaderCell', parent=styles['Normal'], fontSize=10,
                                        leading=13, textColor=colors.white, fontName='Helvetica-Bold')
+    sub_heading_style = ParagraphStyle(
+        'SubHeading', parent=styles['Heading3'], fontSize=11.5, spaceBefore=6, spaceAfter=6,
+        textColor=colors.HexColor('#1b766c'), keepWithNext=1
+    )
+    small_cell_style = ParagraphStyle('SmallCell', parent=styles['Normal'], fontSize=8.5, leading=11)
+    small_header_style = ParagraphStyle('SmallHeaderCell', parent=styles['Normal'], fontSize=8.5,
+                                        leading=11, textColor=colors.white, fontName='Helvetica-Bold')
     date_style = ParagraphStyle('Date', parent=styles['Normal'], fontSize=10, alignment=1)
     footer_style = ParagraphStyle('Footer', parent=styles['Normal'], fontSize=9, textColor=colors.gray, alignment=1)
 
@@ -905,7 +1244,7 @@ def download_summary():
         [Paragraph('<b>Period</b>', cell_style), Paragraph(period_name, cell_style)],
         [Paragraph('<b>Dates</b>', cell_style), Paragraph(period_dates, cell_style)],
         [Paragraph('<b>Applies to</b>', cell_style),
-         Paragraph('Flare Up Log (all conditions are always included)', cell_style)],
+         Paragraph('Flare Up Log and Daily Check-Ins (all conditions are always included)', cell_style)],
     ]
     period_table = Table(period_data, colWidths=[1.5*inch, usable_width - 1.5*inch])
     period_table.setStyle(TableStyle([
@@ -920,8 +1259,9 @@ def download_summary():
     # Personal Information
     elements.append(Paragraph("Personal Information", heading_style))
     user_data = [
-        [Paragraph('<b>Name</b>', cell_style), Paragraph(f"{user[0]} {user[1]}", cell_style)],
-        [Paragraph('<b>Email</b>', cell_style), Paragraph(user[2], cell_style)],
+        [Paragraph('<b>Name</b>', cell_style), Paragraph(safe_text(f"{user[0]} {user[1]}"), cell_style)],
+        [Paragraph('<b>Date of Birth</b>', cell_style), Paragraph(format_date_of_birth(user[3]), cell_style)],
+        [Paragraph('<b>Email</b>', cell_style), Paragraph(safe_text(user[2]), cell_style)],
     ]
     user_table = Table(user_data, colWidths=[1.5*inch, usable_width - 1.5*inch])
     user_table.setStyle(TableStyle([
@@ -945,9 +1285,9 @@ def download_summary():
         ]]
         for c in conditions:
             conditions_data.append([
-                Paragraph(c[0] or '-', cell_style),
-                Paragraph(c[1] or '-', cell_style),
-                Paragraph(c[2] or '-', cell_style),
+                Paragraph(safe_text(c[0]), cell_style),
+                Paragraph(safe_text(c[1]), cell_style),
+                Paragraph(safe_text(c[2]), cell_style),
                 Paragraph(c[3][:10] if c[3] else '-', cell_style),
             ])
         conditions_table = Table(conditions_data, colWidths=col_w)
@@ -970,11 +1310,11 @@ def download_summary():
         ]]
         for f in flare_ups:
             flareup_data.append([
-                Paragraph(f[3] or '-', cell_style),
-                Paragraph(f[4] or '-', cell_style),
-                Paragraph(f[0].replace('T', ' ') if f[0] else '-', cell_style),
-                Paragraph(f[1].replace('T', ' ') if f[1] else '-', cell_style),
-                Paragraph(f[2] or '-', cell_style),
+                Paragraph(safe_text(f[3]), cell_style),
+                Paragraph(safe_text(f[4]), cell_style),
+                Paragraph(safe_text(f[0].replace('T', ' ') if f[0] else ''), cell_style),
+                Paragraph(safe_text(f[1].replace('T', ' ') if f[1] else ''), cell_style),
+                Paragraph(safe_text(f[2]), cell_style),
             ])
         flareup_table = Table(flareup_data, colWidths=col_w)
         flareup_table.setStyle(make_table_style())
@@ -982,6 +1322,16 @@ def download_summary():
     else:
         msg = "No flare ups logged in this period." if start else "No flare ups logged yet."
         elements.append(Paragraph(msg, cell_style))
+    elements.append(Spacer(1, 16))
+
+    # Daily Check-Ins (overview, charts, medications and day-by-day table)
+    conn = get_user_conn()
+    elements.extend(build_checkin_section(
+        conn.cursor(), session['user_id'], start, end,
+        (heading_style, sub_heading_style, cell_style, small_cell_style, header_cell_style,
+         small_header_style, make_table_style, usable_width)
+    ))
+    conn.close()
 
     # Footer
     elements.append(Spacer(1, 30))
@@ -1136,10 +1486,13 @@ def edit_flareup(item_id):
     if not session.get('user_id'):
         return redirect('/signin')
 
-    begin_time = request.form.get('flare_up_begun')
-    end_time = request.form.get('flare_up_end')
     comment = request.form.get('flareup_information', '')
     selected_condition_ids = request.form.getlist('condition_ids')
+    begin_time, end_time, time_error = validate_flare_up_times(
+        request.form.get('flare_up_begun'), request.form.get('flare_up_end'))
+    if time_error:
+        flash(time_error, 'error')
+        return redirect('/log')
 
     conn = get_user_conn()
     cursor = conn.cursor()
@@ -1392,23 +1745,15 @@ def signin():
 @app.route('/signup', methods=['GET', 'POST'])
 def signup():
     if request.method == 'POST':
-        first_name = request.form['first_name']
-        last_name = request.form['last_name']
-        email = request.form['email'].lower().strip()
-        password = request.form['password']
+        first_name = request.form.get('first_name', '')
+        last_name = request.form.get('last_name', '')
+        email = request.form.get('email', '').lower().strip()
+        password = request.form.get('password', '')
         date_of_birth = parse_date_of_birth(request.form.get('date_of_birth'))
         if not date_of_birth:
             flash('Please enter a valid date of birth.', 'error')
             return redirect('/signup')
-        hashed_password = generate_password_hash(password)
-
-        conn = get_user_conn()
-        cursor = conn.cursor()
-
-        # Check if email already exists
-        cursor.execute('SELECT COUNT(*) FROM users WHERE email = ?', (email,))
-        user_exists = cursor.fetchone()[0] > 0
-
+        # Validate everything before opening the database, so no connection is left open on an early return
         if not is_valid_name(first_name):
             flash('Please enter your first name.', 'error')
             return redirect('/signup')
@@ -1422,6 +1767,15 @@ def signup():
         if password_error:
             flash(password_error, 'error')
             return redirect('/signup')
+        hashed_password = generate_password_hash(password)
+
+        conn = get_user_conn()
+        cursor = conn.cursor()
+
+        # Check if email already exists
+        cursor.execute('SELECT COUNT(*) FROM users WHERE email = ?', (email,))
+        user_exists = cursor.fetchone()[0] > 0
+
         if user_exists:
             flash('An account with this email already exists.', 'error')
         else:
