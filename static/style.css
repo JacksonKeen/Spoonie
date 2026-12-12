@@ -69,18 +69,44 @@ main {
     padding-bottom: 32px;
 }
 
+/* Small, quiet footer: disclaimer on top, © and links underneath */
 footer {
     width: 100%;
     max-width: 1120px;
-    margin: 0 auto;
-    padding: 16px 0 24px;
+    margin: 16px auto 0;
+    padding: 20px 16px 28px;
+    border-top: 1px solid rgba(27, 118, 108, 0.25);
     text-align: center;
-    font-size: 14px;
+    font-size: 13px;
+    line-height: 1.5;
     color: #5b6b6f;
 }
 
 footer p {
     margin: 0;
+}
+
+.footer-disclaimer {
+    max-width: 640px;
+    margin: 0 auto 8px;
+}
+
+.footer-meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 4px 8px;
+}
+
+footer a {
+    color: #1b766c;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+footer a:hover {
+    text-decoration: underline;
 }
 
 

@@ -36,6 +36,12 @@ app.config['SESSION_COOKIE_HTTPONLY'] = True   # JS cannot access the session co
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'  # Blocks cross-site request forgery
 # Set SESSION_COOKIE_SECURE = True in production once served over HTTPS
 
+@app.context_processor
+def inject_current_year():
+    # Used by the footer's © line so it never goes out of date
+    return {'current_year': date.today().year}
+
+
 @app.after_request
 def set_security_headers(response):
     response.headers['X-Frame-Options'] = 'DENY'

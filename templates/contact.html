@@ -32,6 +32,7 @@
         <div class="topnav" id="site-nav">
             <div class="nav-left">
                 <a class="notactive_page" href="/">Home</a>
+                <a class="active_page" href="contact">Contact</a>
                 {% if session.get('user_id') %}
                 <a class="notactive_page" href="conditions">Conditions</a>
                 <a class="notactive_page" href="medications">Medications</a>
@@ -51,7 +52,6 @@
                     </div>
                 </div>
                 {% else %}
-                <a class="notactive_page" href="signup">SignUp</a>
                 <a class="notactive_page" href="signin">SignIn</a>
                 {% endif %}
             </div>
@@ -115,9 +115,7 @@
         {% endif %}
     </main>
 
-    <footer>
-        <p>&copy; 2026 Spoonie. All rights reserved.</p>
-    </footer>
+    {% include '_footer.html' %}
 
     <script src="/static/script.js"></script>
     <script>
