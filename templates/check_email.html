@@ -1,0 +1,27 @@
+{% extends '_auth_base.html' %}
+{% block title %}Check Your Email - Spoonie{% endblock %}
+{% block heading %}Check Your Email{% endblock %}
+{% block content %}
+<p class="auth-icon" aria-hidden="true">✉️</p>
+{% if email %}
+<p>We've sent a verification link to <strong>{{ email }}</strong>.</p>
+{% else %}
+<p>We've sent you a verification link.</p>
+{% endif %}
+<p>Open the email and click the link to finish setting up your account. The link works for 24 hours.</p>
+<p class="auth-hint">Can't find it? Check your spam or junk folder.</p>
+
+<form action="/resend_verification" method="post" class="auth-form">
+    {% if email %}
+    <input type="hidden" name="email" value="{{ email }}">
+    {% else %}
+    <div class="form-group">
+        <label for="email">Email:</label>
+        <input name="email" id="email" type="email" placeholder="Email" required>
+    </div>
+    {% endif %}
+    <button class="signin_submit" type="submit">Resend Verification Email</button>
+</form>
+
+<p class="auth-links"><a href="/signin">Back to sign in</a></p>
+{% endblock %}

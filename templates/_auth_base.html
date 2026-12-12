@@ -1,0 +1,65 @@
+{# Shared layout for the signed-out account pages: check your email, forgot password, reset password #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Spoonie{% endblock %}</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="icon" type="image/png" href="/static/images/icon_logo.png">
+</head>
+<body class="index_page">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="flash-container">
+        {% for category, message in messages %}
+        <div class="flash-message flash-{{ category }}">
+            {{ message }}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
+    <header>
+        <nav>
+            <a href="/"><img src="/static/images/spoonielogo.png" alt="Spoonie" class="websitelogo" height="80"></a>
+        </nav>
+
+        <div class="topnav" id="site-nav">
+            <div class="nav-left">
+                <a class="notactive_page" href="/">Home</a>
+                <a class="notactive_page" href="/contact">Contact</a>
+            </div>
+            <div class="nav-right">
+                <a class="notactive_page" href="/signin">SignIn</a>
+            </div>
+        </div>
+    </header>
+
+    <main>
+        <section style="text-align: center">
+            <h2 class="topPageHeadings">{% block heading %}{% endblock %}</h2>
+        </section>
+
+        <div class="signin_signup_box">
+            <div class="signin_signup_content auth-box">
+                {% block content %}{% endblock %}
+            </div>
+        </div>
+    </main>
+
+    {% include '_footer.html' %}
+
+    <script src="/static/script.js"></script>
+    <script>
+        // Messages here explain what to do next, so they stay up a little longer
+        setTimeout(function() {
+            document.querySelectorAll('.flash-message').forEach(function(el) {
+                el.style.transition = 'opacity 0.5s ease';
+                el.style.opacity = '0';
+                setTimeout(function() { el.remove(); }, 500);
+            });
+        }, 8000);
+    </script>
+</body>
+</html>

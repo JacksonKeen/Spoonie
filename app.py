@@ -4,6 +4,9 @@ import sqlite3
 import re
 import os
 import secrets
+import hashlib
+import smtplib
+from email.message import EmailMessage
 from io import BytesIO
 from datetime import datetime, date, timedelta
 from reportlab.lib import colors
@@ -313,6 +316,17 @@ def init_databases():
         except sqlite3.OperationalError:
             pass
 
+    # Password reset links (only a hash of each link's token is stored)
+    cursor.execute('''CREATE TABLE IF NOT EXISTS password_resets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at TEXT NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+    )''')
+
     # Migrate: "No known allergies" is a real answer, different from not filling it in
     try:
         cursor.execute('ALTER TABLE users ADD COLUMN no_known_allergies INTEGER NOT NULL DEFAULT 0')
@@ -344,6 +358,110 @@ init_databases()
 # Helper functions for database connections
 def get_user_conn():
     return sqlite3.connect(USER_DB)
+
+
+# _______________________ sending emails _______________________
+# Set these environment variables to send real emails (e.g. through Gmail):
+#   MAIL_USERNAME  - the sending address, e.g. spoonie.chronic.manager@gmail.com
+#   MAIL_PASSWORD  - a Gmail *App Password* (not the normal account password)
+#   MAIL_SERVER    - optional, default smtp.gmail.com
+#   MAIL_PORT      - optional, default 465 (SSL)
+#   SITE_URL       - the site's public address used in email links, e.g. https://spoonie.app
+# Without MAIL_USERNAME / MAIL_PASSWORD, emails are printed in the terminal instead,
+# so verification and password resets can be tested locally.
+VERIFY_LINK_HOURS = 24
+RESET_LINK_HOURS = 1
+EMAIL_COOLDOWN_SECONDS = 60
+
+
+def send_email(to_address, subject, text_body):
+    """Send a plain-text email. Returns True if it was sent (or printed in dev mode)."""
+    username = os.environ.get('MAIL_USERNAME')
+    password = os.environ.get('MAIL_PASSWORD')
+    if not username or not password:
+        print('\n' + '=' * 70)
+        print('EMAIL (not sent: MAIL_USERNAME / MAIL_PASSWORD are not set)')
+        print(f'To: {to_address}\nSubject: {subject}\n')
+        print(text_body)
+        print('=' * 70 + '\n', flush=True)
+        return True
+
+    message = EmailMessage()
+    message['Subject'] = subject
+    message['From'] = f"Spoonie <{os.environ.get('MAIL_FROM', username)}>"
+    message['To'] = to_address
+    message.set_content(text_body)
+    try:
+        server = os.environ.get('MAIL_SERVER', 'smtp.gmail.com')
+        port = int(os.environ.get('MAIL_PORT', '465'))
+        with smtplib.SMTP_SSL(server, port, timeout=15) as smtp:
+            smtp.login(username, password)
+            smtp.send_message(message)
+        return True
+    except (smtplib.SMTPException, OSError) as error:
+        app.logger.error('Could not send email to %s: %s', to_address, error)
+        return False
+
+
+def site_link(path):
+    """Full link for emails. Uses SITE_URL when set, so links can't be pointed at
+    another website by a forged Host header; falls back to this request's address locally."""
+    base = os.environ.get('SITE_URL') or request.host_url
+    return base.rstrip('/') + path
+
+
+def new_token():
+    """(token for the link, hash to store). Only the hash goes in the database."""
+    token = secrets.token_urlsafe(32)
+    return token, hash_token(token)
+
+
+def hash_token(token):
+    return hashlib.sha256((token or '').encode()).hexdigest()
+
+
+def send_verification_email(cursor, user_id, email, first_name):
+    """Create a fresh verification link for the user and email it."""
+    token, token_hash = new_token()
+    expires = (datetime.now() + timedelta(hours=VERIFY_LINK_HOURS)).isoformat(timespec='seconds')
+    cursor.execute(
+        'UPDATE users SET verification_token = ?, token_expires_at = ? WHERE id = ?',
+        (token_hash, expires, user_id)
+    )
+    link = site_link(f'/verify/{token}')
+    return send_email(email, 'Verify your Spoonie email', (
+        f'Hi {first_name},\n\n'
+        f'Welcome to Spoonie! Please confirm your email address by opening this link:\n\n{link}\n\n'
+        f'The link works for {VERIFY_LINK_HOURS} hours.\n\n'
+        "If you didn't create a Spoonie account, you can ignore this email.\n\n"
+        '- Spoonie'
+    ))
+
+
+def parse_stamp(value):
+    """Stored expiry time -> local datetime, or None. Handles older values saved with a
+    time zone (e.g. '...+00:00') as well as the plain local times saved now."""
+    try:
+        stamp = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone().replace(tzinfo=None)
+    return stamp
+
+
+def link_expired(expires_at):
+    stamp = parse_stamp(expires_at)
+    return stamp is None or stamp < datetime.now()
+
+
+def sent_too_recently(expires_at, lifetime_hours):
+    """True if a link was sent less than EMAIL_COOLDOWN_SECONDS ago (stops email spamming)."""
+    stamp = parse_stamp(expires_at)
+    if stamp is None:
+        return False
+    sent_at = stamp - timedelta(hours=lifetime_hours)
+    return datetime.now() - sent_at < timedelta(seconds=EMAIL_COOLDOWN_SECONDS)
 
 
 # _______________________ real-world dates (diagnosed, started, stopped) _______________________
@@ -2194,13 +2312,19 @@ def signin():
         conn = get_user_conn()
         cursor = conn.cursor()
         cursor.execute(
-            'SELECT id, first_name, last_name, email, password FROM users WHERE email = ?',
+            'SELECT id, first_name, last_name, email, password, is_verified FROM users WHERE email = ?',
             (email,)
         )
         user = cursor.fetchone()
         conn.close()
 
         if user and check_password_hash(user[4], password):
+            if not user[5]:
+                # Right password, but the email address hasn't been confirmed yet
+                session['pending_email'] = user[3]
+                flash('Please verify your email address before signing in.', 'error')
+                return redirect('/check_email')
+            session.pop('pending_email', None)
             session['user_id'] = user[0]
             session['first_name'] = user[1]
             session['email'] = user[3]
@@ -2250,19 +2374,178 @@ def signup():
             flash('An account with this email already exists.', 'error')
         else:
             cursor.execute(
-                'INSERT INTO users (first_name, last_name, email, password, date_of_birth, is_verified) VALUES (?, ?, ?, ?, ?, 1)',
+                'INSERT INTO users (first_name, last_name, email, password, date_of_birth, is_verified) VALUES (?, ?, ?, ?, ?, 0)',
                 (first_name.strip(), last_name.strip(), email, hashed_password, date_of_birth)
             )
-            conn.commit()
             user_id = cursor.lastrowid
+            # New accounts must confirm their email before they can sign in
+            sent = send_verification_email(cursor, user_id, email, first_name.strip())
+            conn.commit()
             conn.close()
-            session['user_id'] = user_id
-            session['first_name'] = first_name.strip()
-            session['email'] = email
-            flash('Welcome to Spoonie!', 'success')
-            return redirect('/')
+            session['pending_email'] = email
+            if not sent:
+                flash("Your account was created, but we couldn't send the verification email. "
+                      "Please try resending it.", 'error')
+            return redirect('/check_email')
         conn.close()
     return render_template('signup.html', today=date.today().isoformat())
+
+
+# _______________________ email verification _______________________
+@app.route('/check_email')
+def check_email():
+    """'We've sent you a link' page, with a button to resend it."""
+    return render_template('check_email.html', email=session.get('pending_email', ''))
+
+
+@app.route('/resend_verification', methods=['POST'])
+def resend_verification():
+    email = request.form.get('email', '').lower().strip() or session.get('pending_email', '')
+    if email:
+        session['pending_email'] = email
+        conn = get_user_conn()
+        cursor = conn.cursor()
+        cursor.execute(
+            'SELECT id, first_name, is_verified, token_expires_at FROM users WHERE email = ?', (email,)
+        )
+        user = cursor.fetchone()
+        # Only unverified accounts get an email; the message is the same either way,
+        # so this can't be used to find out who has an account
+        if user and not user[2]:
+            if sent_too_recently(user[3], VERIFY_LINK_HOURS):
+                conn.close()
+                flash('An email was just sent. Please wait a minute before asking for another.', 'error')
+                return redirect('/check_email')
+            send_verification_email(cursor, user[0], email, user[1])
+            conn.commit()
+        conn.close()
+    flash("If that account still needs verifying, we've sent a new link.", 'success')
+    return redirect('/check_email')
+
+
+@app.route('/verify/<token>')
+def verify_email(token):
+    conn = get_user_conn()
+    cursor = conn.cursor()
+    cursor.execute(
+        'SELECT id, first_name, email, token_expires_at FROM users WHERE verification_token = ? AND is_verified = 0',
+        (hash_token(token),)
+    )
+    user = cursor.fetchone()
+    if not user or link_expired(user[3]):
+        conn.close()
+        flash('That verification link has expired or was already used. You can request a new one below.', 'error')
+        return redirect('/check_email')
+
+    cursor.execute(
+        'UPDATE users SET is_verified = 1, verification_token = NULL, token_expires_at = NULL WHERE id = ?',
+        (user[0],)
+    )
+    conn.commit()
+    conn.close()
+    # Confirmed: sign them straight in
+    session.pop('pending_email', None)
+    session['user_id'] = user[0]
+    session['first_name'] = user[1]
+    session['email'] = user[2]
+    flash('Email verified. Welcome to Spoonie!', 'success')
+    return redirect('/')
+
+
+# _______________________ forgot / reset password _______________________
+@app.route('/forgot_password', methods=['GET', 'POST'])
+def forgot_password():
+    if request.method == 'POST':
+        email = request.form.get('email', '').lower().strip()
+        if not is_valid_email(email):
+            flash('Please enter a valid email address.', 'error')
+            return redirect('/forgot_password')
+
+        conn = get_user_conn()
+        cursor = conn.cursor()
+        cursor.execute('SELECT id, first_name FROM users WHERE email = ?', (email,))
+        user = cursor.fetchone()
+        if user:
+            cursor.execute(
+                'SELECT expires_at FROM password_resets WHERE user_id = ? ORDER BY id DESC LIMIT 1', (user[0],)
+            )
+            last = cursor.fetchone()
+            if not (last and sent_too_recently(last[0], RESET_LINK_HOURS)):
+                # Only the newest link works
+                cursor.execute('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0', (user[0],))
+                token, token_hash = new_token()
+                expires = (datetime.now() + timedelta(hours=RESET_LINK_HOURS)).isoformat(timespec='seconds')
+                cursor.execute(
+                    'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)',
+                    (user[0], token_hash, expires)
+                )
+                conn.commit()
+                link = site_link(f'/reset_password/{token}')
+                send_email(email, 'Reset your Spoonie password', (
+                    f'Hi {user[1]},\n\n'
+                    f'Someone (hopefully you) asked to reset your Spoonie password. '
+                    f'Open this link to choose a new one:\n\n{link}\n\n'
+                    f'The link works for {RESET_LINK_HOURS} hour and can only be used once.\n\n'
+                    "If you didn't ask for this, you can ignore this email. Your password won't change.\n\n"
+                    '- Spoonie'
+                ))
+        conn.close()
+        # Same message whether or not the account exists
+        flash("If there's an account for that email, we've sent a link to reset the password. "
+              "Check your inbox (and spam folder).", 'success')
+        return redirect('/forgot_password')
+    return render_template('forgot_password.html')
+
+
+def find_reset(cursor, token):
+    """The valid, unused reset request for this link, or None."""
+    cursor.execute(
+        'SELECT id, user_id, expires_at FROM password_resets WHERE token_hash = ? AND used = 0',
+        (hash_token(token),)
+    )
+    row = cursor.fetchone()
+    if not row or link_expired(row[2]):
+        return None
+    return row
+
+
+@app.route('/reset_password/<token>', methods=['GET', 'POST'])
+def reset_password(token):
+    conn = get_user_conn()
+    cursor = conn.cursor()
+    reset = find_reset(cursor, token)
+    if not reset:
+        conn.close()
+        flash('That reset link has expired or was already used. Please request a new one.', 'error')
+        return redirect('/forgot_password')
+
+    if request.method == 'POST':
+        password = request.form.get('password', '')
+        confirm = request.form.get('confirm_password', '')
+        error = get_password_error(password)
+        if not error and password != confirm:
+            error = "The two passwords don't match."
+        if error:
+            conn.close()
+            flash(error, 'error')
+            return redirect(url_for('reset_password', token=token))
+
+        cursor.execute('UPDATE users SET password = ? WHERE id = ?',
+                       (generate_password_hash(password), reset[1]))
+        # Using the emailed link also proves they own the address
+        cursor.execute(
+            'UPDATE users SET is_verified = 1, verification_token = NULL, token_expires_at = NULL WHERE id = ?',
+            (reset[1],)
+        )
+        cursor.execute('UPDATE password_resets SET used = 1 WHERE user_id = ?', (reset[1],))
+        conn.commit()
+        conn.close()
+        session.clear()
+        flash('Your password has been changed. Please sign in with your new password.', 'success')
+        return redirect('/signin')
+
+    conn.close()
+    return render_template('reset_password.html', token=token)
 # _______________________ end sign up page _______________________
 
 

@@ -747,6 +747,50 @@ footer a:hover {
     background-color: #2a7183;
 }
 
+/* "Forgot password?" under the password box */
+.forgot-link {
+    align-self: flex-end;
+    margin-top: 4px;
+    color: #fafafa;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+/* Check your email / forgot password / reset password pages */
+.auth-box {
+    padding: 24px 28px 20px;
+    line-height: 1.5;
+}
+
+.auth-box p {
+    margin: 0 0 12px;
+}
+
+.auth-icon {
+    text-align: center;
+    font-size: 2.6rem;
+    line-height: 1;
+}
+
+.auth-hint {
+    font-size: 13px;
+    opacity: 0.9;
+}
+
+.auth-form {
+    margin-top: 16px;
+}
+
+.auth-box .auth-links {
+    margin: 18px 0 0;
+    font-size: 14px;
+}
+
+.auth-links a {
+    color: #fafafa;
+    font-weight: 600;
+}
+
 .google-btn {
     display: flex;
     align-items: center;
