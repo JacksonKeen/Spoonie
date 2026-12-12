@@ -300,6 +300,19 @@ def init_databases():
         FOREIGN KEY (user_id) REFERENCES users(id)
     )''')
 
+    # Migrate: real-world dates, not just when the record was typed in.
+    #   conditions.diagnosed_on: 'YYYY' or 'YYYY-MM' (people rarely know the exact day)
+    #   medications.started_on / stopped_on: 'YYYY-MM-DD'
+    for col in [
+        'ALTER TABLE conditions ADD COLUMN diagnosed_on TEXT NULL',
+        'ALTER TABLE medications ADD COLUMN started_on TEXT NULL',
+        'ALTER TABLE medications ADD COLUMN stopped_on TEXT NULL',
+    ]:
+        try:
+            cursor.execute(col)
+        except sqlite3.OperationalError:
+            pass
+
     # Migrate: "No known allergies" is a real answer, different from not filling it in
     try:
         cursor.execute('ALTER TABLE users ADD COLUMN no_known_allergies INTEGER NOT NULL DEFAULT 0')
@@ -331,6 +344,107 @@ init_databases()
 # Helper functions for database connections
 def get_user_conn():
     return sqlite3.connect(USER_DB)
+
+
+# _______________________ real-world dates (diagnosed, started, stopped) _______________________
+MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+               'August', 'September', 'October', 'November', 'December']
+
+
+def parse_past_date(value):
+    """'YYYY-MM-DD' from a date box -> (date or None, error or None). Blank is allowed."""
+    value = (value or '').strip()
+    if not value:
+        return None, None
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        return None, 'Please enter a valid date.'
+    if day.year < 1900:
+        return None, 'Please enter a valid date.'
+    if day > date.today():
+        return None, "Dates can't be in the future."
+    return day, None
+
+
+def read_diagnosed(year_raw, month_raw):
+    """Year (required if anything is given) + optional month -> ('YYYY' / 'YYYY-MM' or None, error)."""
+    year_raw = (year_raw or '').strip()
+    month_raw = (month_raw or '').strip()
+    if not year_raw:
+        if month_raw:
+            return None, 'Please add the year you were diagnosed, not just the month.'
+        return None, None
+    try:
+        year = int(year_raw)
+        month = int(month_raw) if month_raw else None
+    except ValueError:
+        return None, 'Please enter a valid diagnosis date.'
+    today = date.today()
+    if not 1900 <= year <= today.year or (month is not None and not 1 <= month <= 12):
+        return None, 'Please enter a valid diagnosis date.'
+    if month and (year, month) > (today.year, today.month):
+        return None, "The diagnosis date can't be in the future."
+    return (f'{year:04d}-{month:02d}' if month else f'{year:04d}'), None
+
+
+@app.template_filter('diagnosed')
+def format_diagnosed(value, fallback='Not recorded'):
+    """'2019-03' -> 'March 2019', '2019' -> '2019'."""
+    if not value:
+        return fallback
+    try:
+        if len(value) == 7:
+            return f'{MONTH_NAMES[int(value[5:7]) - 1]} {value[:4]}'
+        return value[:4]
+    except (ValueError, IndexError):
+        return fallback
+
+
+@app.template_filter('day')
+def format_day(value, fallback='Not recorded'):
+    """'2024-03-12' -> '12 Mar 2024'."""
+    try:
+        return date.fromisoformat(value).strftime('%d %b %Y')
+    except (TypeError, ValueError):
+        return fallback
+
+
+def get_medication_history(cursor, user_id, start=None, end=None):
+    """(current, stopped) medication lists for the summary page and PDF.
+    With a period, stopped medications are limited to those stopped within it."""
+    cursor.execute(
+        '''SELECT m.name, m.dose, m.frequency, c.condition_name, m.started_on, m.stopped_on, m.is_active
+           FROM medications m
+           LEFT JOIN conditions c ON c.id = m.condition_id AND c.user_id = m.user_id
+           WHERE m.user_id = ?
+           ORDER BY m.name COLLATE NOCASE''',
+        (user_id,)
+    )
+    current, stopped = [], []
+    for r in cursor.fetchall():
+        med = {'name': r[0], 'dose': r[1] or '', 'frequency': r[2] or '', 'condition_name': r[3] or '',
+               'started_on': r[4] or '', 'stopped_on': r[5] or ''}
+        if r[6]:
+            current.append(med)
+        elif start is None:
+            stopped.append(med)
+        elif med['stopped_on'] and start.isoformat() <= med['stopped_on'] <= end.isoformat():
+            stopped.append(med)
+    # Most recently stopped first
+    stopped.sort(key=lambda m: m['stopped_on'], reverse=True)
+    return current, stopped
+
+
+def was_taking_on(is_active, started_on, stopped_on, day):
+    """Whether a medication was being taken on a given day, using its start/stop dates.
+    A missing start date counts as 'always'; a stopped medication with no stop date
+    (stopped before dates were recorded) only counts if it's still active."""
+    if started_on and date.fromisoformat(started_on) > day:
+        return False
+    if is_active:
+        return True
+    return bool(stopped_on) and date.fromisoformat(stopped_on) >= day
 
 
 #_______________________ checks if the users personal information is valid _______________________
@@ -662,16 +776,18 @@ def checkin():
         cursor.execute('SELECT medication_id, status FROM checkin_medications WHERE checkin_id = ?', (row[0],))
         med_statuses = dict(cursor.fetchall())
 
-    # Regular (scheduled) current medications, plus any already recorded on this day
+    # Regular (scheduled) medications being taken on the chosen day (using their
+    # start/stop dates), plus any already recorded on this day
     cursor.execute(
-        '''SELECT id, name, dose, frequency, is_active FROM medications
+        '''SELECT id, name, dose, frequency, is_active, started_on, stopped_on FROM medications
            WHERE user_id = ? ORDER BY name COLLATE NOCASE''',
         (user_id,)
     )
     regular_meds = [
         {'id': r[0], 'name': r[1], 'dose': r[2] or '', 'frequency': r[3] or '', 'is_active': bool(r[4])}
         for r in cursor.fetchall()
-        if r[0] in med_statuses or (r[4] and r[3] != AS_NEEDED)
+        if r[0] in med_statuses
+        or (r[3] != AS_NEEDED and was_taking_on(r[4], r[5], r[6], selected_date))
     ]
 
     # Recent check-ins for the history table
@@ -762,12 +878,13 @@ def summary():
     allergies = get_allergies(cursor, session['user_id'])
     no_known_allergies = has_no_known_allergies(cursor, session['user_id'])
 
-    # Get user conditions
+    # Get user conditions (with when they were diagnosed)
     cursor.execute(
-        'SELECT condition_name, triggers, important_information, created_at FROM conditions WHERE user_id = ? ORDER BY created_at',
+        'SELECT condition_name, triggers, important_information, diagnosed_on FROM conditions WHERE user_id = ? ORDER BY created_at',
         (session['user_id'],)
     )
     conditions = cursor.fetchall()
+    current_meds, stopped_meds = get_medication_history(cursor, session['user_id'])
 
     # Get user flare ups
     cursor.execute(
@@ -799,7 +916,8 @@ def summary():
     conn.close()
 
     return render_template('summary.html', user_info=user_info, conditions=conditions, flare_ups=flare_ups,
-                           allergies=allergies, no_known_allergies=no_known_allergies)
+                           allergies=allergies, no_known_allergies=no_known_allergies,
+                           current_meds=current_meds, stopped_meds=stopped_meds)
 
 
 PERIOD_PRESETS = {'7d': 7, '30d': 30, '3m': 91, '6m': 182, '1y': 365}
@@ -1161,7 +1279,7 @@ def download_summary():
 
     # Get user conditions
     cursor.execute(
-        'SELECT condition_name, triggers, important_information, created_at FROM conditions WHERE user_id = ? ORDER BY created_at',
+        'SELECT condition_name, triggers, important_information, diagnosed_on FROM conditions WHERE user_id = ? ORDER BY created_at',
         (session['user_id'],)
     )
     conditions = cursor.fetchall()
@@ -1198,6 +1316,7 @@ def download_summary():
     ]
     allergies = get_allergies(cursor, session['user_id'])
     no_known_allergies = has_no_known_allergies(cursor, session['user_id'])
+    current_meds, stopped_meds = get_medication_history(cursor, session['user_id'], start, end)
     conn.close()
 
     period_names = {
@@ -1281,7 +1400,8 @@ def download_summary():
         [Paragraph('<b>Period</b>', cell_style), Paragraph(period_name, cell_style)],
         [Paragraph('<b>Dates</b>', cell_style), Paragraph(period_dates, cell_style)],
         [Paragraph('<b>Applies to</b>', cell_style),
-         Paragraph('Flare Up Log and Daily Check-Ins (all conditions are always included)', cell_style)],
+         Paragraph('Flare Up Log, Stopped Medications and Daily Check-Ins. Allergies, conditions and current '
+                   'medications are always included.', cell_style)],
     ]
     period_table = Table(period_data, colWidths=[1.5*inch, usable_width - 1.5*inch])
     period_table.setStyle(TableStyle([
@@ -1332,7 +1452,7 @@ def download_summary():
                 Paragraph(severity, cell_style),
                 Paragraph(safe_text(a['notes']), cell_style),
             ])
-        allergy_table = Table(allergy_data, colWidths=col_w)
+        allergy_table = Table(allergy_data, colWidths=col_w, repeatRows=1)
         allergy_table.setStyle(make_table_style())
         elements.append(allergy_table)
     elif no_known_allergies:
@@ -1344,25 +1464,64 @@ def download_summary():
     # Conditions
     elements.append(Paragraph("My Conditions", heading_style))
     if conditions:
-        col_w = [1.4*inch, 1.7*inch, 2.1*inch, 1.3*inch]
+        col_w = [1.5*inch, 1.25*inch, 1.6*inch, 2.15*inch]
         conditions_data = [[
             Paragraph('Condition', header_cell_style),
+            Paragraph('Diagnosed', header_cell_style),
             Paragraph('Triggers', header_cell_style),
             Paragraph('Important Information', header_cell_style),
-            Paragraph('Added On', header_cell_style),
         ]]
         for c in conditions:
             conditions_data.append([
                 Paragraph(safe_text(c[0]), cell_style),
+                Paragraph(format_diagnosed(c[3]), cell_style),
                 Paragraph(safe_text(c[1]), cell_style),
                 Paragraph(safe_text(c[2]), cell_style),
-                Paragraph(c[3][:10] if c[3] else '-', cell_style),
             ])
-        conditions_table = Table(conditions_data, colWidths=col_w)
+        conditions_table = Table(conditions_data, colWidths=col_w, repeatRows=1)
         conditions_table.setStyle(make_table_style())
         elements.append(conditions_table)
     else:
         elements.append(Paragraph("No conditions recorded yet.", cell_style))
+    elements.append(Spacer(1, 16))
+
+    # Medications: current ones always; stopped ones within the period
+    med_heading = Paragraph("Medications", heading_style)
+    if current_meds:
+        col_w = [1.45*inch, 1.15*inch, 1.25*inch, 1.4*inch, 1.25*inch]
+        med_data = [[Paragraph(h, header_cell_style)
+                     for h in ('Medication', 'Dose', 'How Often', 'For Condition', 'Started')]]
+        for m in current_meds:
+            med_data.append([
+                Paragraph(safe_text(m['name']), cell_style),
+                Paragraph(safe_text(m['dose']), cell_style),
+                Paragraph(safe_text(m['frequency']), cell_style),
+                Paragraph(safe_text(m['condition_name']), cell_style),
+                Paragraph(format_day(m['started_on']), cell_style),
+            ])
+        current_table = Table(med_data, colWidths=col_w, repeatRows=1)
+        current_table.setStyle(make_table_style())
+        elements.append(KeepTogether([med_heading, Paragraph('Current', sub_heading_style), current_table]))
+    else:
+        elements.append(KeepTogether([med_heading, Paragraph("No current medications.", cell_style)]))
+
+    if stopped_meds:
+        col_w = [1.6*inch, 1.3*inch, 1.4*inch, 1.1*inch, 1.1*inch]
+        stopped_data = [[Paragraph(h, header_cell_style)
+                         for h in ('Medication', 'Dose', 'For Condition', 'Started', 'Stopped')]]
+        for m in stopped_meds:
+            stopped_data.append([
+                Paragraph(safe_text(m['name']), cell_style),
+                Paragraph(safe_text(m['dose']), cell_style),
+                Paragraph(safe_text(m['condition_name']), cell_style),
+                Paragraph(format_day(m['started_on']), cell_style),
+                Paragraph(format_day(m['stopped_on']), cell_style),
+            ])
+        stopped_table = Table(stopped_data, colWidths=col_w, repeatRows=1)
+        stopped_table.setStyle(make_table_style())
+        elements.append(Spacer(1, 10))
+        label = f"Stopped — {period_name}" if start else "Stopped"
+        elements.append(KeepTogether([Paragraph(label, sub_heading_style), stopped_table]))
     elements.append(Spacer(1, 16))
 
     # Flare Up Log
@@ -1384,7 +1543,7 @@ def download_summary():
                 Paragraph(safe_text(f[1].replace('T', ' ') if f[1] else ''), cell_style),
                 Paragraph(safe_text(f[2]), cell_style),
             ])
-        flareup_table = Table(flareup_data, colWidths=col_w)
+        flareup_table = Table(flareup_data, colWidths=col_w, repeatRows=1)
         flareup_table.setStyle(make_table_style())
         elements.append(flareup_table)
     else:
@@ -1463,6 +1622,15 @@ def conditions():
 
         selected_conditions = request.form.getlist('conditions')
 
+        # Check every diagnosis date first so nothing is half-saved
+        diagnosed = {}
+        for condition in selected_conditions:
+            diagnosed[condition], error = read_diagnosed(
+                request.form.get(f'diag_year_{condition}'), request.form.get(f'diag_month_{condition}'))
+            if error:
+                flash(f'{condition}: {error}', 'error')
+                return redirect(url_for('conditions'))
+
         if selected_conditions:
             conn = get_user_conn()
             cursor = conn.cursor()
@@ -1478,8 +1646,9 @@ def conditions():
                 )
                 if not cursor.fetchone():
                     cursor.execute(
-                        'INSERT INTO conditions (user_id, condition_name, triggers, important_information) VALUES (?, ?, ?, ?)',
-                        (session['user_id'], condition, trigger_text, important_info_text)
+                        '''INSERT INTO conditions (user_id, condition_name, triggers, important_information, diagnosed_on)
+                           VALUES (?, ?, ?, ?, ?)''',
+                        (session['user_id'], condition, trigger_text, important_info_text, diagnosed[condition])
                     )
 
             conn.commit()
@@ -1493,11 +1662,12 @@ def conditions():
         conn = get_user_conn()
         cursor = conn.cursor()
         cursor.execute(
-            'SELECT id, condition_name, triggers, important_information FROM conditions WHERE user_id = ?',
+            'SELECT id, condition_name, triggers, important_information, diagnosed_on FROM conditions WHERE user_id = ?',
             (session['user_id'],)
         )
         rows = cursor.fetchall()
-        user_conditions = [(row[0], row[1], row[2] or '', row[3] or '') for row in rows]  # (id, name, triggers, important_info)
+        # (id, name, triggers, important_info, diagnosed_on)
+        user_conditions = [(row[0], row[1], row[2] or '', row[3] or '', row[4] or '') for row in rows]
         user_condition_names = [row[1] for row in rows]
         conn.close()
 
@@ -1505,7 +1675,8 @@ def conditions():
         'conditions.html',
         all_conditions=CHRONIC_CONDITIONS,
         user_conditions=user_conditions,
-        user_condition_names=user_condition_names
+        user_condition_names=user_condition_names,
+        month_names=MONTH_NAMES,
     )
 
 
@@ -1536,12 +1707,17 @@ def edit_condition(item_id):
 
     triggers = request.form.get('triggers', '')
     important_info = request.form.get('important_info', '')
+    diagnosed_on, error = read_diagnosed(request.form.get('diag_year'), request.form.get('diag_month'))
+    if error:
+        flash(error, 'error')
+        return redirect(url_for('conditions'))
 
     conn = get_user_conn()
     cursor = conn.cursor()
     cursor.execute(
-        'UPDATE conditions SET triggers = ?, important_information = ? WHERE id = ? AND user_id = ?',
-        (triggers, important_info, item_id, session['user_id'])
+        '''UPDATE conditions SET triggers = ?, important_information = ?, diagnosed_on = ?
+           WHERE id = ? AND user_id = ?''',
+        (triggers, important_info, diagnosed_on, item_id, session['user_id'])
     )
     conn.commit()
     conn.close()
@@ -1705,6 +1881,18 @@ def read_medication_form(cursor):
     if frequency not in MEDICATION_FREQUENCIES:
         return None, 'Please choose how often you take it.'
 
+    started_on, error = parse_past_date(request.form.get('started_on'))
+    if error:
+        return None, f'Start date: {error}'
+    # The stop date is only on the form for medications that have been stopped
+    stopped_on = None
+    if 'stopped_on' in request.form:
+        stopped_on, error = parse_past_date(request.form.get('stopped_on'))
+        if error:
+            return None, f'Stop date: {error}'
+        if started_on and stopped_on and stopped_on < started_on:
+            return None, 'The stop date must be on or after the start date.'
+
     # Only allow linking to one of this user's own conditions
     if condition_id:
         cursor.execute(
@@ -1724,6 +1912,9 @@ def read_medication_form(cursor):
         'frequency': frequency,
         'condition_id': condition_id,
         'notes': notes or None,
+        'started_on': started_on.isoformat() if started_on else None,
+        'has_stop_field': 'stopped_on' in request.form,
+        'stopped_on': stopped_on.isoformat() if stopped_on else None,
     }, None
 
 
@@ -1742,10 +1933,10 @@ def medications():
             flash(error, 'error')
         else:
             cursor.execute(
-                '''INSERT INTO medications (user_id, name, dose, frequency, condition_id, notes)
-                   VALUES (?, ?, ?, ?, ?, ?)''',
+                '''INSERT INTO medications (user_id, name, dose, frequency, condition_id, notes, started_on)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)''',
                 (session['user_id'], values['name'], values['dose'], values['frequency'],
-                 values['condition_id'], values['notes'])
+                 values['condition_id'], values['notes'], values['started_on'])
             )
             conn.commit()
             flash(f"{values['name']} added.", 'success')
@@ -1754,7 +1945,8 @@ def medications():
         return redirect('/medications')
 
     cursor.execute(
-        '''SELECT m.id, m.name, m.dose, m.frequency, m.condition_id, c.condition_name, m.notes, m.is_active
+        '''SELECT m.id, m.name, m.dose, m.frequency, m.condition_id, c.condition_name, m.notes, m.is_active,
+                  m.started_on, m.stopped_on
            FROM medications m
            LEFT JOIN conditions c ON c.id = m.condition_id AND c.user_id = m.user_id
            WHERE m.user_id = ?
@@ -1765,7 +1957,7 @@ def medications():
         {
             'id': r[0], 'name': r[1], 'dose': r[2] or '', 'frequency': r[3] or '',
             'condition_id': r[4], 'condition_name': r[5] or '', 'notes': r[6] or '',
-            'is_active': bool(r[7]),
+            'is_active': bool(r[7]), 'started_on': r[8] or '', 'stopped_on': r[9] or '',
         }
         for r in cursor.fetchall()
     ]
@@ -1798,6 +1990,7 @@ def medications():
         no_known_allergies=no_known_allergies and not allergies,
         allergy_types=ALLERGY_TYPES,
         allergy_severities=ALLERGY_SEVERITIES,
+        today=date.today().isoformat(),
     )
 
 
@@ -1815,11 +2008,16 @@ def edit_medication(med_id):
         return redirect('/medications')
 
     cursor.execute(
-        '''UPDATE medications SET name = ?, dose = ?, frequency = ?, condition_id = ?, notes = ?
+        '''UPDATE medications SET name = ?, dose = ?, frequency = ?, condition_id = ?, notes = ?, started_on = ?
            WHERE id = ? AND user_id = ?''',
         (values['name'], values['dose'], values['frequency'], values['condition_id'],
-         values['notes'], med_id, session['user_id'])
+         values['notes'], values['started_on'], med_id, session['user_id'])
     )
+    if values['has_stop_field']:
+        cursor.execute(
+            'UPDATE medications SET stopped_on = ? WHERE id = ? AND user_id = ? AND is_active = 0',
+            (values['stopped_on'], med_id, session['user_id'])
+        )
     conn.commit()
     flash('Medication updated.', 'success')
     flash_allergy_warning(cursor, values['name'])
@@ -1832,18 +2030,51 @@ def toggle_medication(med_id):
     if not session.get('user_id'):
         return redirect('/signin')
 
+    # The date they stopped (or restarted) it; today if not given
+    day, error = parse_past_date(request.form.get('date'))
+    if error:
+        flash(error, 'error')
+        return redirect('/medications')
+    day = day or date.today()
+
     conn = get_user_conn()
     cursor = conn.cursor()
     cursor.execute(
-        'UPDATE medications SET is_active = 1 - is_active WHERE id = ? AND user_id = ?',
+        'SELECT name, is_active, started_on, stopped_on FROM medications WHERE id = ? AND user_id = ?',
         (med_id, session['user_id'])
     )
-    cursor.execute('SELECT is_active FROM medications WHERE id = ? AND user_id = ?', (med_id, session['user_id']))
-    row = cursor.fetchone()
+    med = cursor.fetchone()
+    if not med:
+        conn.close()
+        return redirect('/medications')
+    name, is_active, started_on, stopped_on = med
+
+    if is_active:
+        # Stopping: can't stop before it was started
+        if started_on and day < date.fromisoformat(started_on):
+            conn.close()
+            flash(f"The stop date can't be before you started {name} ({format_day(started_on)}).", 'error')
+            return redirect('/medications')
+        cursor.execute(
+            'UPDATE medications SET is_active = 0, stopped_on = ? WHERE id = ? AND user_id = ?',
+            (day.isoformat(), med_id, session['user_id'])
+        )
+        message = f'{name} marked as stopped on {format_day(day.isoformat())}.'
+    else:
+        # Restarting is a new course, so it gets a new start date
+        if stopped_on and day < date.fromisoformat(stopped_on):
+            conn.close()
+            flash(f"The restart date can't be before you stopped {name} ({format_day(stopped_on)}).", 'error')
+            return redirect('/medications')
+        cursor.execute(
+            'UPDATE medications SET is_active = 1, started_on = ?, stopped_on = NULL WHERE id = ? AND user_id = ?',
+            (day.isoformat(), med_id, session['user_id'])
+        )
+        message = f'{name} restarted on {format_day(day.isoformat())}.'
+
     conn.commit()
     conn.close()
-    if row:
-        flash('Medication moved back to current.' if row[0] else 'Medication marked as stopped.', 'success')
+    flash(message, 'success')
     return redirect('/medications')
 
 

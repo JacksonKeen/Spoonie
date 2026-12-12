@@ -38,8 +38,8 @@
                 <a class="notactive_page" href="log">Log</a>
                 <a class="notactive_page" href="checkin">Check-In</a>
                 <a class="notactive_page" href="summary">Summary</a>
-                <a class="notactive_page" href="contact">Contact</a>
                 {% endif %}
+                <a class="notactive_page" href="/contact">Contact</a>
             </div>
             <div class="nav-right">
                 {% if session.get('user_id') %}
@@ -57,6 +57,24 @@
             </div>
         </div>
     </header>
+
+    {# "When were you diagnosed?" fields: year + optional month (most people don't know the exact day) #}
+    {% macro diag_fields(id_prefix, year_name, month_name, value='') %}
+    <div class="diag-fields">
+        <span class="diag-label">When were you diagnosed? <span class="optional-note">(optional)</span></span>
+        <div class="diag-inputs">
+            <select name="{{ month_name }}" id="{{ id_prefix }}-month" class="med-input" aria-label="Month diagnosed">
+                <option value="">Month (if known)</option>
+                {% for m in month_names %}
+                <option value="{{ loop.index }}" {% if value|length == 7 and value[5:7]|int == loop.index %}selected{% endif %}>{{ m }}</option>
+                {% endfor %}
+            </select>
+            <input type="number" name="{{ year_name }}" id="{{ id_prefix }}-year" class="med-input"
+                   min="1900" max="{{ current_year }}" placeholder="Year e.g. 2019" aria-label="Year diagnosed"
+                   value="{{ value[:4] if value else '' }}">
+        </div>
+    </div>
+    {% endmacro %}
 
     <main>
         <section>
@@ -76,6 +94,7 @@
                                 {{ condition }}
                                 {% if condition in user_condition_names %}<span class="already-added">(already added)</span>{% endif %}
                             </label>
+                            <div class="diag-slot"></div>
                             <textarea name="trigger_{{ condition }}" placeholder="Triggers (e.g. stress, certain foods, weather changes...)" class="trigger-input" style="display: none;"></textarea>
                             <span class="toggle-info-link" onclick="toggleImportantInfo(this)" style="display: none;">+ Add important information (optional)</span>
                             <textarea name="important_info_{{ condition }}" placeholder="Important information (e.g. medications, severity, doctor notes...)" class="trigger-input important-info-input" style="display: none;"></textarea>
@@ -84,6 +103,8 @@
                         {% endfor %}
                     </div>
                 </form>
+                {# Copied into a condition when it's ticked (see toggleTrigger) #}
+                <template id="diag-template">{{ diag_fields('new', 'diag_year', 'diag_month') }}</template>
             </div>
 
             <div class="summary-section">
@@ -93,15 +114,17 @@
                     <thead>
                         <tr>
                             <th>Condition</th>
+                            <th>Diagnosed</th>
                             <th>Triggers</th>
                             <th>Important Information</th>
                             <th>Action</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for id, condition, triggers, important_info in user_conditions %}
+                        {% for id, condition, triggers, important_info, diagnosed_on in user_conditions %}
                         <tr>
                             <td>{{ condition }}</td>
+                            <td>{{ diagnosed_on|diagnosed }}</td>
                             <td>{{ triggers if triggers else '-' }}</td>
                             <td>{{ important_info if important_info else '-' }}</td>
                             <td class="action-cell">
@@ -112,8 +135,9 @@
                             </td>
                         </tr>
                         <tr id="edit-condition-{{ id }}" style="display:none">
-                            <td colspan="4">
+                            <td colspan="5">
                                 <form action="/edit_condition/{{ id }}" method="POST" class="inline-edit-form">
+                                    {{ diag_fields('edit-' ~ id, 'diag_year', 'diag_month', diagnosed_on) }}
                                     <div class="log-form-group">
                                         <label>Triggers</label>
                                         <textarea name="triggers" class="trigger-input">{{ triggers }}</textarea>
@@ -162,11 +186,21 @@
             const infoToggle = conditionItem.querySelector('.toggle-info-link');
             const infoInput = conditionItem.querySelector('.important-info-input');
             const addBtn = conditionItem.querySelector('.add-condition-btn');
+            const diagSlot = conditionItem.querySelector('.diag-slot');
             if (checkbox.checked) {
+                // Add this condition's own "When were you diagnosed?" fields
+                const fields = document.getElementById('diag-template').content.cloneNode(true);
+                const safeId = 'add-' + Math.random().toString(36).slice(2);
+                fields.querySelector('select').name = 'diag_month_' + checkbox.value;
+                fields.querySelector('select').id = safeId + '-month';
+                fields.querySelector('input').name = 'diag_year_' + checkbox.value;
+                fields.querySelector('input').id = safeId + '-year';
+                diagSlot.replaceChildren(fields);
                 triggerInput.style.display = 'block';
                 infoToggle.style.display = 'inline-block';
                 addBtn.style.display = 'block';
             } else {
+                diagSlot.replaceChildren();
                 triggerInput.style.display = 'none';
                 triggerInput.value = '';
                 infoToggle.style.display = 'none';

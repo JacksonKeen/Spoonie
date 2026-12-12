@@ -38,8 +38,8 @@
                 <a class="notactive_page" href="log">Log</a>
                 <a class="notactive_page" href="checkin">Check-In</a>
                 <a class="notactive_page" href="summary">Summary</a>
-                <a class="notactive_page" href="contact">Contact</a>
                 {% endif %}
+                <a class="notactive_page" href="/contact">Contact</a>
             </div>
             <div class="nav-right">
                 {% if session.get('user_id') %}
@@ -86,6 +86,18 @@
                 {% endfor %}
             </select>
         </div>
+        <div class="log-form-group">
+            <label for="{{ prefix }}-started">Date Started <span class="optional-note">(optional)</span></label>
+            <input type="date" id="{{ prefix }}-started" name="started_on" class="med-input"
+                   max="{{ today }}" value="{{ med.started_on if med else '' }}">
+        </div>
+        {% if med and not med.is_active %}
+        <div class="log-form-group">
+            <label for="{{ prefix }}-stopped">Date Stopped <span class="optional-note">(optional)</span></label>
+            <input type="date" id="{{ prefix }}-stopped" name="stopped_on" class="med-input"
+                   max="{{ today }}" value="{{ med.stopped_on }}">
+        </div>
+        {% endif %}
     </div>
     <div class="log-form-group">
         <label for="{{ prefix }}-notes">Notes <span class="optional-note">(optional)</span></label>
@@ -95,7 +107,8 @@
     {% endmacro %}
 
     {# A table of medications (used for both current and stopped) #}
-    {% macro med_table(meds) %}
+    {% macro med_table(meds, stopped=False) %}
+    {% set columns = 8 if stopped else 7 %}
     <table class="summary-table">
         <thead>
             <tr>
@@ -103,6 +116,8 @@
                 <th>Dose</th>
                 <th>How Often</th>
                 <th>For Condition</th>
+                <th>Started</th>
+                {% if stopped %}<th>Stopped</th>{% endif %}
                 <th>Notes</th>
                 <th>Action</th>
             </tr>
@@ -119,20 +134,37 @@
                 <td>{{ med.dose or '-' }}</td>
                 <td>{{ med.frequency or 'Not set' }}</td>
                 <td>{{ med.condition_name or '-' }}</td>
+                <td>{{ med.started_on|day }}</td>
+                {% if stopped %}<td>{{ med.stopped_on|day }}</td>{% endif %}
                 <td>{{ med.notes or '-' }}</td>
                 <td class="action-cell">
                     <button type="button" class="edit-btn" onclick="toggleEditMed({{ med.id }})">Edit</button>
-                    <form action="/toggle_medication/{{ med.id }}" method="POST" style="display:inline">
-                        <button type="submit" class="stop-btn">{{ 'Stop' if med.is_active else 'Restart' }}</button>
-                    </form>
+                    <button type="button" class="stop-btn" onclick="toggleStopMed({{ med.id }})">{{ 'Stop' if med.is_active else 'Restart' }}</button>
                     <form action="/delete_medication/{{ med.id }}" method="POST" style="display:inline"
                           onsubmit='return confirm({{ ("Delete " ~ med.name ~ "? This can’t be undone. If you just no longer take it, use Stop instead.")|tojson }});'>
                         <button type="submit" class="delete-btn">Delete</button>
                     </form>
                 </td>
             </tr>
+            {# Asks for the stop / restart date before changing it #}
+            <tr id="stop-med-{{ med.id }}" style="display:none">
+                <td colspan="{{ columns }}">
+                    <form action="/toggle_medication/{{ med.id }}" method="POST" class="inline-edit-form stop-date-form">
+                        <label for="stop-date-{{ med.id }}">
+                            {{ ('When did you stop taking ' if med.is_active else 'When did you start taking ') ~ med.name ~ (' again?' if not med.is_active else '?') }}
+                        </label>
+                        <input type="date" id="stop-date-{{ med.id }}" name="date" class="med-input"
+                               value="{{ today }}" max="{{ today }}"
+                               min="{{ (med.started_on if med.is_active else med.stopped_on) or '' }}" required>
+                        <div class="inline-edit-actions">
+                            <button type="submit" class="add-condition-btn">{{ 'Mark as Stopped' if med.is_active else 'Restart' }}</button>
+                            <button type="button" class="delete-btn" onclick="toggleStopMed({{ med.id }})">Cancel</button>
+                        </div>
+                    </form>
+                </td>
+            </tr>
             <tr id="edit-med-{{ med.id }}" style="display:none">
-                <td colspan="6">
+                <td colspan="{{ columns }}">
                     <form action="/edit_medication/{{ med.id }}" method="POST" class="inline-edit-form">
                         {{ med_fields('edit-' ~ med.id, med) }}
                         <div class="inline-edit-actions">
@@ -297,7 +329,7 @@
             <div class="summary-section">
                 <h3>Stopped Medications</h3>
                 <p class="med-help">Medications you no longer take. Press Restart if you start taking one again.</p>
-                {{ med_table(stopped_meds) }}
+                {{ med_table(stopped_meds, stopped=True) }}
             </div>
             {% endif %}
         </section>
@@ -306,6 +338,10 @@
     {% include '_footer.html' %}
 
     <script>
+        function toggleStopMed(id) {
+            const row = document.getElementById('stop-med-' + id);
+            row.style.display = row.style.display === 'none' ? '' : 'none';
+        }
         function toggleEditMed(id) {
             const row = document.getElementById('edit-med-' + id);
             row.style.display = row.style.display === 'none' ? '' : 'none';

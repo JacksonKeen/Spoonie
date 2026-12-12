@@ -33,15 +33,14 @@
         <div class="topnav" id="site-nav">
             <div class="nav-left">
                 <a class="active_page" href="/">Home</a>
-                <a class="notactive_page" href="contact">Contact</a>
                 {% if session.get('user_id') %}
                 <a class="notactive_page" href="conditions">Conditions</a>
                 <a class="notactive_page" href="medications">Medications</a>
                 <a class="notactive_page" href="log">Log</a>
                 <a class="notactive_page" href="checkin">Check-In</a>
                 <a class="notactive_page" href="summary">Summary</a>
-                <a class="notactive_page" href="contact">Contact</a>
                 {% endif %}
+                <a class="notactive_page" href="/contact">Contact</a>
             </div>
             <div class="nav-right">
                 {% if session.get('user_id') %}
@@ -98,7 +97,7 @@
                     <p>View a Summary of Your Conditions and Episodes</p>
                 </a>
 
-                <a class="index_button_links" href="{% if session.get('user_id') %}contact{% else %}signin{% endif %}">
+                <a class="index_button_links" href="/contact">
                     <p class="symbol_index_button" aria-hidden="true">📧</p>
                     <p>Contact the Developer for Queries or Suggestions</p>
                 </a>

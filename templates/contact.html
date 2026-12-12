@@ -32,15 +32,14 @@
         <div class="topnav" id="site-nav">
             <div class="nav-left">
                 <a class="notactive_page" href="/">Home</a>
-                <a class="active_page" href="contact">Contact</a>
                 {% if session.get('user_id') %}
                 <a class="notactive_page" href="conditions">Conditions</a>
                 <a class="notactive_page" href="medications">Medications</a>
                 <a class="notactive_page" href="log">Log</a>
                 <a class="notactive_page" href="checkin">Check-In</a>
                 <a class="notactive_page" href="summary">Summary</a>
-                <a class="active_page" href="contact">Contact</a>
                 {% endif %}
+                <a class="active_page" href="/contact">Contact</a>
             </div>
             <div class="nav-right">
                 {% if session.get('user_id') %}

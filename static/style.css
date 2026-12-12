@@ -1293,6 +1293,60 @@ section h2 {
     margin-bottom: 14px;
 }
 
+/* ===== REAL-WORLD DATES (diagnosed / started / stopped) ===== */
+.diag-fields {
+    margin: 8px 0 10px;
+}
+
+.diag-label {
+    display: block;
+    font-weight: bold;
+    font-size: 14px;
+    margin-bottom: 6px;
+}
+
+.diag-inputs {
+    display: grid;
+    grid-template-columns: minmax(0, 200px) minmax(0, 160px);
+    gap: 8px;
+}
+
+/* "When did you stop taking X?" row under a medication */
+.stop-date-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+}
+
+.stop-date-form label {
+    font-weight: bold;
+    font-size: 14px;
+}
+
+.stop-date-form .med-input {
+    width: auto;
+}
+
+.stop-date-form .inline-edit-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+.stop-date-form .inline-edit-actions button {
+    min-height: 40px;
+    margin: 0;
+    padding: 8px 18px;
+    font-size: 14px;
+}
+
+.summary-subheading {
+    margin: 20px 0 8px;
+    color: #1b766c;
+}
+
 /* ===== FORM POLISH ===== */
 
 /* Dropdowns match the text boxes (same height, border and a custom arrow)
