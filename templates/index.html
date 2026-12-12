@@ -72,56 +72,35 @@
 
             <!-- _______________________ navigation buttons _______________________ -->
             <div class="button_links_collection">
-                <div>
-                    <a href="{% if session.get('user_id') %}conditions{% else %}signin{% endif %}">
-                        <button class="index_button_links">
-                            <p class="symbol_index_button">➕</p>
-                            <p>Manage and View Your Chronic Condtions</p>
-                        </button>
-                    </a>
+                <a class="index_button_links" href="{% if session.get('user_id') %}conditions{% else %}signin{% endif %}">
+                    <p class="symbol_index_button" aria-hidden="true">➕</p>
+                    <p>Manage and View Your Chronic Conditions</p>
+                </a>
 
-                    <a href="{% if session.get('user_id') %}medications{% else %}signin{% endif %}">
-                        <button class="index_button_links">
-                            <p class="symbol_index_button">💊</p>
-                            <p>Manage Your Daily and Flare Up Medications</p>
-                        </button>
-                    </a>
-                </div>
+                <a class="index_button_links" href="{% if session.get('user_id') %}medications{% else %}signin{% endif %}">
+                    <p class="symbol_index_button" aria-hidden="true">💊</p>
+                    <p>Manage Your Medications and Allergies</p>
+                </a>
 
-                <div>
-                    <a href="{% if session.get('user_id') %}log{% else %}signin{% endif %}">
-                        <button class="index_button_links">
-                            <p class="symbol_index_button">📋</p>
-                            <p>Log Your Chronic Flare Ups</p>
-                        </button>
-                    </a>
+                <a class="index_button_links" href="{% if session.get('user_id') %}log{% else %}signin{% endif %}">
+                    <p class="symbol_index_button" aria-hidden="true">📋</p>
+                    <p>Log Your Chronic Flare Ups</p>
+                </a>
 
-                    <a href="{% if session.get('user_id') %}checkin{% else %}signin{% endif %}">
-                        <button class="index_button_links">
-                            <p class="symbol_index_button">📈</p>
-                            <p>Check-In Daily to Monitor Your Health and Wellbeing</p>
-                        </button>
-                    </a>
-                </div>
+                <a class="index_button_links" href="{% if session.get('user_id') %}checkin{% else %}signin{% endif %}">
+                    <p class="symbol_index_button" aria-hidden="true">📈</p>
+                    <p>Check-In Daily to Monitor Your Health and Wellbeing</p>
+                </a>
 
-                <div>
-                    <a href="{% if session.get('user_id') %}summary{% else %}signin{% endif %}">
-                        <button class="index_button_links">
-                            <p class="symbol_index_button">📄</p>
-                            <p>View a Summary of Your Condtions and Episodes</p>
-                        </button>
-                    </a>
+                <a class="index_button_links" href="{% if session.get('user_id') %}summary{% else %}signin{% endif %}">
+                    <p class="symbol_index_button" aria-hidden="true">📄</p>
+                    <p>View a Summary of Your Conditions and Episodes</p>
+                </a>
 
-                    <a href="{% if session.get('user_id') %}contact{% else %}signin{% endif %}">
-                        <button class="index_button_links">
-                            <p class="symbol_index_button">📧</p>
-                            <p>Contact the Developer for Queries or Suggestions</p>
-                        </button>
-                    </a>
-                </div>
-
-                
-
+                <a class="index_button_links" href="{% if session.get('user_id') %}contact{% else %}signin{% endif %}">
+                    <p class="symbol_index_button" aria-hidden="true">📧</p>
+                    <p>Contact the Developer for Queries or Suggestions</p>
+                </a>
             </div>
             <!-- _______________________ end navigation buttons -->
         </section>

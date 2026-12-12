@@ -110,7 +110,12 @@
         <tbody>
             {% for med in meds %}
             <tr>
-                <td>{{ med.name }}</td>
+                <td>
+                    {{ med.name }}
+                    {% if med.allergy_matches %}
+                    <span class="allergy-flag" title="Matches your recorded allergy to {{ med.allergy_matches|join(', ') }}">⚠ Allergy: {{ med.allergy_matches|join(', ') }}</span>
+                    {% endif %}
+                </td>
                 <td>{{ med.dose or '-' }}</td>
                 <td>{{ med.frequency or 'Not set' }}</td>
                 <td>{{ med.condition_name or '-' }}</td>
@@ -142,9 +147,123 @@
     </table>
     {% endmacro %}
 
+    {# Shared form fields for adding and editing an allergy #}
+    {% macro allergy_fields(prefix, a=None) %}
+    <div class="med-form-grid">
+        <div class="log-form-group">
+            <label for="{{ prefix }}-allergen">Allergic To</label>
+            <input type="text" id="{{ prefix }}-allergen" name="allergen" maxlength="100" required
+                   placeholder="e.g. Penicillin, peanuts, latex" value="{{ a.allergen if a else '' }}" class="med-input">
+        </div>
+        <div class="log-form-group">
+            <label for="{{ prefix }}-type">Type</label>
+            <select id="{{ prefix }}-type" name="allergy_type" class="med-input" required>
+                <option value="" disabled {% if not a %}selected{% endif %}>Choose…</option>
+                {% for t in allergy_types %}
+                <option value="{{ t }}" {% if a and a.allergy_type == t %}selected{% endif %}>{{ t }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="log-form-group">
+            <label for="{{ prefix }}-reaction">Reaction <span class="optional-note">(optional)</span></label>
+            <input type="text" id="{{ prefix }}-reaction" name="reaction" maxlength="200"
+                   placeholder="e.g. rash, swelling, breathing trouble" value="{{ a.reaction if a else '' }}" class="med-input">
+        </div>
+        <div class="log-form-group">
+            <label for="{{ prefix }}-severity">Severity <span class="optional-note">(optional)</span></label>
+            <select id="{{ prefix }}-severity" name="severity" class="med-input">
+                <option value="">Not sure</option>
+                {% for s in allergy_severities %}
+                <option value="{{ s }}" {% if a and a.severity == s %}selected{% endif %}>{{ s }}</option>
+                {% endfor %}
+            </select>
+        </div>
+    </div>
+    <div class="log-form-group">
+        <label for="{{ prefix }}-notes">Notes <span class="optional-note">(optional)</span></label>
+        <textarea id="{{ prefix }}-notes" name="notes" maxlength="1000" class="trigger-input"
+                  placeholder="e.g. carries an EpiPen, diagnosed in 2019...">{{ a.notes if a else '' }}</textarea>
+    </div>
+    {% endmacro %}
+
     <main>
         <section>
-            <h2 class="topPageHeadings">Medications</h2>
+            <h2 class="topPageHeadings">Medications &amp; Allergies</h2>
+
+            <!-- _______________________ allergies _______________________ -->
+            <div class="summary-section allergy-section" id="allergies">
+                <h3>Allergies</h3>
+                <p class="med-help">Shown near the top of your health summary PDF, so doctors see them first.</p>
+
+                {% if allergies %}
+                <table class="summary-table">
+                    <thead>
+                        <tr>
+                            <th>Allergic To</th>
+                            <th>Type</th>
+                            <th>Reaction</th>
+                            <th>Severity</th>
+                            <th>Notes</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for a in allergies %}
+                        <tr>
+                            <td><strong>{{ a.allergen }}</strong></td>
+                            <td>{{ a.allergy_type }}</td>
+                            <td>{{ a.reaction or '-' }}</td>
+                            <td>{% if a.severity %}<span class="severity-badge severity-{{ a.severity|lower }}">{{ a.severity }}</span>{% else %}Not sure{% endif %}</td>
+                            <td>{{ a.notes or '-' }}</td>
+                            <td class="action-cell">
+                                <button type="button" class="edit-btn" onclick="toggleEditAllergy({{ a.id }})">Edit</button>
+                                <form action="/delete_allergy/{{ a.id }}" method="POST" style="display:inline"
+                                      onsubmit='return confirm({{ ("Delete your allergy to " ~ a.allergen ~ "?")|tojson }});'>
+                                    <button type="submit" class="delete-btn">Delete</button>
+                                </form>
+                            </td>
+                        </tr>
+                        <tr id="edit-allergy-{{ a.id }}" style="display:none">
+                            <td colspan="6">
+                                <form action="/edit_allergy/{{ a.id }}" method="POST" class="inline-edit-form">
+                                    {{ allergy_fields('edit-allergy-' ~ a.id, a) }}
+                                    <div class="inline-edit-actions">
+                                        <button type="submit" class="add-condition-btn">Save</button>
+                                        <button type="button" class="delete-btn" onclick="toggleEditAllergy({{ a.id }})">Cancel</button>
+                                    </div>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% elif no_known_allergies %}
+                <div class="no-allergies-row">
+                    <p class="no-allergies-status">✓ No known allergies</p>
+                    <form action="/no_known_allergies" method="POST">
+                        <input type="hidden" name="no_known_allergies" value="0">
+                        <button type="submit" class="stop-btn">Undo</button>
+                    </form>
+                </div>
+                {% else %}
+                <div class="no-allergies-row">
+                    <p class="no-data">No allergies recorded yet. Add any below, or confirm you have none.</p>
+                    <form action="/no_known_allergies" method="POST">
+                        <input type="hidden" name="no_known_allergies" value="1">
+                        <button type="submit" class="add-condition-btn">I have no known allergies</button>
+                    </form>
+                </div>
+                {% endif %}
+
+                <details class="allergy-add">
+                    <summary>Add an allergy</summary>
+                    <form method="post" action="/add_allergy">
+                        {{ allergy_fields('add-allergy') }}
+                        <button type="submit" class="add-condition-btn">Add Allergy</button>
+                    </form>
+                </details>
+            </div>
+            <!-- _______________________ end allergies _______________________ -->
 
             <div class="add_condition">
                 <h3>Add a Medication</h3>
@@ -193,15 +312,21 @@
             const row = document.getElementById('edit-med-' + id);
             row.style.display = row.style.display === 'none' ? '' : 'none';
         }
+        function toggleEditAllergy(id) {
+            const row = document.getElementById('edit-allergy-' + id);
+            row.style.display = row.style.display === 'none' ? '' : 'none';
+        }
     </script>
     <script>
-        setTimeout(function() {
-            document.querySelectorAll('.flash-message').forEach(function(el) {
+        // Allergy warnings stay up longer than normal messages so they aren't missed
+        document.querySelectorAll('.flash-message').forEach(function(el) {
+            const delay = el.classList.contains('flash-warning') ? 12000 : 4000;
+            setTimeout(function() {
                 el.style.transition = 'opacity 0.5s ease';
                 el.style.opacity = '0';
                 setTimeout(function() { el.remove(); }, 500);
-            });
-        }, 4000);
+            }, delay);
+        });
     </script>
     <script src="/static/script.js"></script>
 </body>

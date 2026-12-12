@@ -281,6 +281,25 @@ def init_databases():
         FOREIGN KEY (condition_id) REFERENCES conditions(id)
     )''')
 
+    # Allergies table
+    cursor.execute('''CREATE TABLE IF NOT EXISTS allergies (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        allergen TEXT NOT NULL,
+        allergy_type TEXT NOT NULL,
+        reaction TEXT NULL,
+        severity TEXT NULL,
+        notes TEXT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+    )''')
+
+    # Migrate: "No known allergies" is a real answer, different from not filling it in
+    try:
+        cursor.execute('ALTER TABLE users ADD COLUMN no_known_allergies INTEGER NOT NULL DEFAULT 0')
+    except sqlite3.OperationalError:
+        pass
+
     # Contact page content table
     cursor.execute('''CREATE TABLE IF NOT EXISTS contact_content (
         key TEXT PRIMARY KEY,
@@ -718,15 +737,24 @@ def summary():
 
     # Get user info (excluding password)
     cursor.execute(
-        'SELECT first_name, last_name, email FROM users WHERE id = ?',
+        'SELECT first_name, last_name, email, date_of_birth FROM users WHERE id = ?',
         (session['user_id'],)
     )
     user = cursor.fetchone()
+    if not user:
+        # Signed in to an account that no longer exists
+        conn.close()
+        session.clear()
+        flash('Please sign in again.', 'error')
+        return redirect('/signin')
     user_info = {
         'first_name': user[0],
         'last_name': user[1],
         'email': user[2],
+        'date_of_birth': format_date_of_birth(user[3]),
     }
+    allergies = get_allergies(cursor, session['user_id'])
+    no_known_allergies = has_no_known_allergies(cursor, session['user_id'])
 
     # Get user conditions
     cursor.execute(
@@ -764,7 +792,8 @@ def summary():
     ]
     conn.close()
 
-    return render_template('summary.html', user_info=user_info, conditions=conditions, flare_ups=flare_ups)
+    return render_template('summary.html', user_info=user_info, conditions=conditions, flare_ups=flare_ups,
+                           allergies=allergies, no_known_allergies=no_known_allergies)
 
 
 PERIOD_PRESETS = {'7d': 7, '30d': 30, '3m': 91, '6m': 182, '1y': 365}
@@ -1161,6 +1190,8 @@ def download_summary():
          ', '.join(name for _, name in meds_map.get(row[0], [])))
         for row in flare_up_rows
     ]
+    allergies = get_allergies(cursor, session['user_id'])
+    no_known_allergies = has_no_known_allergies(cursor, session['user_id'])
     conn.close()
 
     period_names = {
@@ -1271,6 +1302,37 @@ def download_summary():
         ('LINEBELOW', (0, 0), (-1, -1), 0.5, colors.HexColor('#2BB3A3')),
     ]))
     elements.append(user_table)
+    elements.append(Spacer(1, 16))
+
+    # Allergies (near the top: it's the first thing a doctor looks for)
+    elements.append(Paragraph("Allergies", heading_style))
+    if allergies:
+        col_w = [1.35*inch, 1.2*inch, 1.45*inch, 1.0*inch, 1.5*inch]
+        allergy_data = [[
+            Paragraph('Allergen', header_cell_style),
+            Paragraph('Type', header_cell_style),
+            Paragraph('Reaction', header_cell_style),
+            Paragraph('Severity', header_cell_style),
+            Paragraph('Notes', header_cell_style),
+        ]]
+        for a in allergies:
+            severity = safe_text(a['severity'], 'Not recorded')
+            if a['severity'] in ('Severe', 'Anaphylaxis'):
+                severity = f'<font color="#c0392b"><b>{severity}</b></font>'
+            allergy_data.append([
+                Paragraph(f"<b>{safe_text(a['allergen'])}</b>", cell_style),
+                Paragraph(safe_text(a['allergy_type']), cell_style),
+                Paragraph(safe_text(a['reaction']), cell_style),
+                Paragraph(severity, cell_style),
+                Paragraph(safe_text(a['notes']), cell_style),
+            ])
+        allergy_table = Table(allergy_data, colWidths=col_w)
+        allergy_table.setStyle(make_table_style())
+        elements.append(allergy_table)
+    elif no_known_allergies:
+        elements.append(Paragraph("<b>No known allergies</b>", cell_style))
+    else:
+        elements.append(Paragraph("Allergies not recorded.", cell_style))
     elements.append(Spacer(1, 16))
 
     # Conditions
@@ -1549,6 +1611,78 @@ MEDICATION_FREQUENCIES = [
 ]
 AS_NEEDED = 'As needed'
 
+ALLERGY_TYPES = ['Medication', 'Food', 'Environmental', 'Other']
+ALLERGY_SEVERITIES = ['Mild', 'Moderate', 'Severe', 'Anaphylaxis']
+
+
+def get_allergies(cursor, user_id):
+    """The user's allergies, most severe first."""
+    cursor.execute(
+        '''SELECT id, allergen, allergy_type, reaction, severity, notes
+           FROM allergies WHERE user_id = ?
+           ORDER BY CASE severity
+                        WHEN 'Anaphylaxis' THEN 0 WHEN 'Severe' THEN 1
+                        WHEN 'Moderate' THEN 2 WHEN 'Mild' THEN 3 ELSE 4 END,
+                    allergen COLLATE NOCASE''',
+        (user_id,)
+    )
+    return [
+        {'id': r[0], 'allergen': r[1], 'allergy_type': r[2], 'reaction': r[3] or '',
+         'severity': r[4] or '', 'notes': r[5] or ''}
+        for r in cursor.fetchall()
+    ]
+
+
+def has_no_known_allergies(cursor, user_id):
+    cursor.execute('SELECT no_known_allergies FROM users WHERE id = ?', (user_id,))
+    row = cursor.fetchone()
+    return bool(row and row[0])
+
+
+def matching_allergies(med_name, allergies):
+    """Allergens whose name appears in the medication name (or the other way round).
+    A simple name check, so it can't spot related drugs (e.g. penicillin vs amoxicillin)."""
+    name = (med_name or '').lower().strip()
+    matches = []
+    for allergy in allergies:
+        allergen = allergy['allergen'].lower().strip()
+        if len(allergen) >= 3 and (allergen in name or (len(name) >= 3 and name in allergen)):
+            matches.append(allergy['allergen'])
+    return matches
+
+
+def flash_allergy_warning(cursor, med_name):
+    matches = matching_allergies(med_name, get_allergies(cursor, session['user_id']))
+    if matches:
+        flash(f"Warning: you've recorded an allergy to {', '.join(matches)}. "
+              f"Please check {med_name} with your doctor or pharmacist.", 'warning')
+
+
+def read_allergy_form():
+    """Read and validate the allergy form. Returns (values, error)."""
+    allergen = request.form.get('allergen', '').strip()
+    allergy_type = request.form.get('allergy_type', '').strip()
+    reaction = request.form.get('reaction', '').strip()
+    severity = request.form.get('severity', '').strip()
+    notes = request.form.get('notes', '').strip()
+
+    if not allergen:
+        return None, 'Please enter what you are allergic to.'
+    if len(allergen) > 100 or len(reaction) > 200 or len(notes) > 1000:
+        return None, 'One of the fields is too long.'
+    if allergy_type not in ALLERGY_TYPES:
+        return None, 'Please choose the type of allergy.'
+    if severity and severity not in ALLERGY_SEVERITIES:
+        return None, 'Please choose a valid severity.'
+
+    return {
+        'allergen': allergen,
+        'allergy_type': allergy_type,
+        'reaction': reaction or None,
+        'severity': severity or None,
+        'notes': notes or None,
+    }, None
+
 
 def read_medication_form(cursor):
     """Read and validate the medication form. Returns (values, error)."""
@@ -1609,6 +1743,7 @@ def medications():
             )
             conn.commit()
             flash(f"{values['name']} added.", 'success')
+            flash_allergy_warning(cursor, values['name'])
         conn.close()
         return redirect('/medications')
 
@@ -1634,7 +1769,14 @@ def medications():
         (session['user_id'],)
     )
     user_conditions = cursor.fetchall()
+
+    allergies = get_allergies(cursor, session['user_id'])
+    no_known_allergies = has_no_known_allergies(cursor, session['user_id'])
     conn.close()
+
+    # Flag any medication whose name matches a recorded allergy
+    for m in meds:
+        m['allergy_matches'] = matching_allergies(m['name'], allergies)
 
     # Current medications are grouped by how often they're taken:
     # "As needed" ones are flare-up / rescue medications, everything else is regular.
@@ -1646,6 +1788,10 @@ def medications():
         stopped_meds=[m for m in meds if not m['is_active']],
         user_conditions=user_conditions,
         frequencies=MEDICATION_FREQUENCIES,
+        allergies=allergies,
+        no_known_allergies=no_known_allergies and not allergies,
+        allergy_types=ALLERGY_TYPES,
+        allergy_severities=ALLERGY_SEVERITIES,
     )
 
 
@@ -1669,8 +1815,9 @@ def edit_medication(med_id):
          values['notes'], med_id, session['user_id'])
     )
     conn.commit()
-    conn.close()
     flash('Medication updated.', 'success')
+    flash_allergy_warning(cursor, values['name'])
+    conn.close()
     return redirect('/medications')
 
 
@@ -1710,6 +1857,92 @@ def delete_medication(med_id):
     conn.close()
     flash('Medication deleted.', 'success')
     return redirect('/medications')
+
+
+# ---- Allergies (shown on the medications page) ----
+@app.route('/add_allergy', methods=['POST'])
+def add_allergy():
+    if not session.get('user_id'):
+        return redirect('/signin')
+
+    values, error = read_allergy_form()
+    if error:
+        flash(error, 'error')
+        return redirect('/medications#allergies')
+
+    conn = get_user_conn()
+    cursor = conn.cursor()
+    cursor.execute(
+        '''INSERT INTO allergies (user_id, allergen, allergy_type, reaction, severity, notes)
+           VALUES (?, ?, ?, ?, ?, ?)''',
+        (session['user_id'], values['allergen'], values['allergy_type'], values['reaction'],
+         values['severity'], values['notes'])
+    )
+    # Recording an allergy means "no known allergies" no longer applies
+    cursor.execute('UPDATE users SET no_known_allergies = 0 WHERE id = ?', (session['user_id'],))
+    conn.commit()
+    conn.close()
+    flash(f"Allergy to {values['allergen']} added.", 'success')
+    return redirect('/medications#allergies')
+
+
+@app.route('/edit_allergy/<int:allergy_id>', methods=['POST'])
+def edit_allergy(allergy_id):
+    if not session.get('user_id'):
+        return redirect('/signin')
+
+    values, error = read_allergy_form()
+    if error:
+        flash(error, 'error')
+        return redirect('/medications#allergies')
+
+    conn = get_user_conn()
+    cursor = conn.cursor()
+    cursor.execute(
+        '''UPDATE allergies SET allergen = ?, allergy_type = ?, reaction = ?, severity = ?, notes = ?
+           WHERE id = ? AND user_id = ?''',
+        (values['allergen'], values['allergy_type'], values['reaction'], values['severity'],
+         values['notes'], allergy_id, session['user_id'])
+    )
+    conn.commit()
+    conn.close()
+    flash('Allergy updated.', 'success')
+    return redirect('/medications#allergies')
+
+
+@app.route('/delete_allergy/<int:allergy_id>', methods=['POST'])
+def delete_allergy(allergy_id):
+    if not session.get('user_id'):
+        return redirect('/signin')
+
+    conn = get_user_conn()
+    cursor = conn.cursor()
+    cursor.execute('DELETE FROM allergies WHERE id = ? AND user_id = ?', (allergy_id, session['user_id']))
+    conn.commit()
+    conn.close()
+    flash('Allergy deleted.', 'success')
+    return redirect('/medications#allergies')
+
+
+@app.route('/no_known_allergies', methods=['POST'])
+def set_no_known_allergies():
+    if not session.get('user_id'):
+        return redirect('/signin')
+
+    conn = get_user_conn()
+    cursor = conn.cursor()
+    wants_flag = request.form.get('no_known_allergies') == '1'
+    if wants_flag and get_allergies(cursor, session['user_id']):
+        conn.close()
+        flash('Delete your recorded allergies first if you have no known allergies.', 'error')
+        return redirect('/medications#allergies')
+
+    cursor.execute('UPDATE users SET no_known_allergies = ? WHERE id = ?',
+                   (1 if wants_flag else 0, session['user_id']))
+    conn.commit()
+    conn.close()
+    flash('Saved: no known allergies.' if wants_flag else 'No known allergies removed.', 'success')
+    return redirect('/medications#allergies')
 # _______________________ end medications page _______________________
 
 

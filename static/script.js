@@ -38,6 +38,26 @@
         dropdowns.forEach(function (d) { d.classList.remove('open'); });
     });
 
+    // ---- Keep jumped-to sections (e.g. /medications#allergies) below the sticky header ----
+    var header = document.querySelector('header');
+    function setHeaderHeight() {
+        if (header && !document.body.classList.contains('nav-open')) {
+            document.documentElement.style.setProperty('--header-height', header.offsetHeight + 'px');
+        }
+    }
+    function scrollToHashTarget() {
+        if (!location.hash) return;
+        var target = document.getElementById(location.hash.slice(1));
+        if (target) target.scrollIntoView();
+    }
+    setHeaderHeight();
+    window.addEventListener('resize', setHeaderHeight);
+    // The logo image and web font can change the header's height once loaded
+    window.addEventListener('load', function () {
+        setHeaderHeight();
+        scrollToHashTarget();
+    });
+
     // ---- Table cell labels (used by the card layout on phones) ----
     document.querySelectorAll('table.summary-table').forEach(function (table) {
         var headers = Array.prototype.map.call(table.querySelectorAll('thead th'), function (th) {

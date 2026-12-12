@@ -4,9 +4,29 @@
     box-sizing: border-box;
 }
 
+/* When the page jumps to a section (e.g. #allergies), stop just below the
+   sticky header instead of hiding the section behind it.
+   --header-height is measured by static/script.js. */
+html {
+    scroll-padding-top: calc(var(--header-height, 150px) + 16px);
+    /* No elastic "bounce" past the top/bottom of the page (it showed a white strip
+       above the header). The header colour is a fallback for older browsers that
+       still bounce, so any gap matches the banner instead of flashing white. */
+    overscroll-behavior-y: none;
+    background-color: #2a7183;
+}
+
 body {
     font-family: 'Nunito', sans-serif;
     overflow-x: hidden;
+}
+
+/* Buttons and form fields don't inherit the page font by default */
+button,
+input,
+select,
+textarea {
+    font-family: inherit;
 }
 
 /* The header sticks to the top but stays in the page flow, so content always starts
@@ -40,9 +60,27 @@ header {
     padding-bottom: 1vh;
 }
 
+/* Content sits in a centred column so it doesn't stretch edge to edge on big screens */
 main {
     flex: 1;
-    margin-top: 3vh;
+    width: 100%;
+    max-width: 1120px;
+    margin: 32px auto 0;
+    padding-bottom: 32px;
+}
+
+footer {
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 16px 0 24px;
+    text-align: center;
+    font-size: 14px;
+    color: #5b6b6f;
+}
+
+footer p {
+    margin: 0;
 }
 
 
@@ -51,7 +89,7 @@ main {
 /* nav bar */
 .topnav {
     background-color:#2BB3A3;
-    min-height: max(5vh, 40px);
+    min-height: 52px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -62,6 +100,7 @@ main {
 .nav-left, .nav-right {
     display: flex;
     align-items: center;
+    gap: 4px;
 }
 
 .active_page {
@@ -71,10 +110,10 @@ main {
     text-align: center;
     white-space: nowrap;
     font-size: 15px;
-    padding-left: 1vw;
-    padding-right: 1vw;
+    font-weight: 600;
+    padding: 6px 14px;
     background-color:  #1b766c;
-    border-radius: 5px;
+    border-radius: 8px;
 }
 
 .notactive_page {
@@ -84,9 +123,8 @@ main {
     text-align: center;
     white-space: nowrap;
     font-size: 15px;
-    padding-left: 1vw;
-    padding-right: 1vw;
-    border-radius: 5px;
+    padding: 6px 14px;
+    border-radius: 8px;
     transition: background-color 0.2s ease;
 }
 
@@ -105,8 +143,15 @@ main {
     text-align: center;
     white-space: nowrap;
     font-size: 15px;
-    padding: 0 1vw;
-    border-radius: 5px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    transition: background-color 0.2s ease;
+}
+
+/* Only highlighted when you're on the account page (or hovering) */
+.dropdown:hover .dropdown-toggle,
+.dropdown.open .dropdown-toggle,
+.account_page .dropdown-toggle {
     background-color: #1b766c;
 }
 
@@ -168,61 +213,53 @@ main {
 }
 
 
+/* Home page: grid of feature tiles on a green panel */
 .button_links_collection {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    border: 2px solid #1b766c;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+    margin-top: 16px;
+    padding: 28px;
     border-radius: 25px;
-    padding: 3vh 3vw;
-    box-sizing: border-box;
-    gap: 2vh;
     background-color:  #1b766c;
     box-shadow: 0 14px 35px rgba(26, 58, 53, 0.3);
 }
 
-.button_links_collection > div {
-    display: flex;
-    gap: 2vw;
-}
-
 .index_button_links {
-  font-size: 16px;
-  cursor: pointer;
-  border-radius: 25px;
-  width: 30vw;
-  height: 30vh;
-  align-items: center;
-  transition: box-shadow 0.2s ease, transform 0.2s ease;
-  position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 190px;
+    padding: 20px;
+    border: 2px solid transparent;
+    border-radius: 20px;
+    background-color: #fafafa;
+    color: #1a3a35;
+    text-align: center;
+    text-decoration: none;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
 }
 
-.index_button_links::after {
-    content: '';
-    position: absolute;
-    top: 10px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 0;
-    height: 0;
-    border-left: 10px solid transparent;
-    border-right: 10px solid transparent;
-    border-top: 12px solid #2a7183;
-    opacity: 0;
-    transition: opacity 0.2s ease;
+.index_button_links p {
+    margin: 0;
 }
 
-.index_button_links:hover {
-    box-shadow: 0 14px 35px rgba(26, 58, 53, 0.3);
-    transform: translateY(-2px);
-}
-
-.index_button_links:hover::after {
-    opacity: 1;
+.index_button_links:hover,
+.index_button_links:focus-visible {
+    border-color: #2BB3A3;
+    box-shadow: 0 14px 30px rgba(0, 0, 0, 0.25);
+    transform: translateY(-3px);
 }
 
 .symbol_index_button {
-    font-size: 3rem;
+    font-size: 2.6rem;
+    line-height: 1;
 }
 /*.   end index.     */
 
@@ -1137,6 +1174,7 @@ section h2 {
 }
 
 .flash-error   { background-color: #c0392b; }
+.flash-warning { background-color: #b35c00; font-weight: 600; }
 .flash-success { background-color: #1b766c; }
 
 @keyframes flashSlideIn {
@@ -1145,7 +1183,135 @@ section h2 {
 }
 
 
+/* ===== ALLERGIES ===== */
+.severity-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.severity-mild        { background-color: #e3f4e8; color: #1e6b3a; }
+.severity-moderate    { background-color: #fff1d6; color: #8a5200; }
+.severity-severe      { background-color: #fde2df; color: #a93226; }
+.severity-anaphylaxis { background-color: #c0392b; color: #fff; }
+
+/* Shown next to a medication whose name matches a recorded allergy */
+.allergy-flag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: #fde2df;
+    color: #a93226;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.no-allergies-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+}
+
+.no-allergies-row p {
+    margin: 0;
+    padding: 0;
+}
+
+.no-allergies-status {
+    font-weight: 700;
+    color: #1b766c;
+}
+
+.allergy-add {
+    margin-top: 16px;
+}
+
+/* "+ Add an allergy" looks like a button; the form opens underneath it */
+.allergy-add summary {
+    display: inline-block;
+    list-style: none;
+    cursor: pointer;
+    padding: 8px 16px;
+    border: 2px solid #2BB3A3;
+    border-radius: 10px;
+    background-color: #fafafa;
+    color: #1b766c;
+    font-weight: 700;
+    transition: background-color 0.2s ease;
+}
+
+.allergy-add summary::-webkit-details-marker {
+    display: none;
+}
+
+.allergy-add summary::before {
+    content: '+ ';
+}
+
+.allergy-add[open] summary::before {
+    content: '− ';
+}
+
+.allergy-add summary:hover {
+    background-color: #e3f6f3;
+}
+
+.allergy-add[open] summary {
+    margin-bottom: 14px;
+}
+
+/* ===== FORM POLISH ===== */
+
+/* Dropdowns match the text boxes (same height, border and a custom arrow)
+   instead of the short native control */
+select,
+select.med-input,
+.period-controls select {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: 40px;
+    padding: 8px 38px 8px 12px;
+    border: 2px solid #1b766c;
+    border-radius: 10px;
+    color: #222;
+    background-color: #fafafa;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%231b766c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    cursor: pointer;
+}
+
+/* Clear highlight on the field you're typing in */
+input:focus,
+select:focus,
+textarea:focus {
+    outline: none;
+    border-color: #2BB3A3;
+    box-shadow: 0 0 0 3px rgba(43, 179, 163, 0.45);
+}
+
+/* Keyboard users can always see where they are */
+a:focus-visible,
+button:focus-visible {
+    outline: 3px solid #2BB3A3;
+    outline-offset: 2px;
+}
+
 /* ===== RESPONSIVE ===== */
+
+/* Tablets: two tiles per row on the home page */
+@media (max-width: 1000px) {
+    .button_links_collection {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
 
 /* Hamburger button: hidden on wide screens, shown when the menu collapses */
 .nav-toggle {
@@ -1381,28 +1547,12 @@ body.nav-open .nav-toggle span:nth-child(3) { transform: translateY(-8px) rotate
         gap: 12px;
     }
 
-    .button_links_collection > div {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 12px;
-        width: 100%;
-    }
-
-    .button_links_collection a {
-        display: block;
-    }
-
     .index_button_links {
-        width: 100%;
-        height: 100%;
         min-height: 140px;
-        padding: 10px 8px;
+        gap: 8px;
+        padding: 14px 10px;
         font-size: 14px;
-        border-radius: 18px;
-    }
-
-    .index_button_links p {
-        margin: 4px 0;
+        border-radius: 16px;
     }
 
     .symbol_index_button {
@@ -1484,19 +1634,11 @@ body.nav-open .nav-toggle span:nth-child(3) { transform: translateY(-8px) rotate
         flex: 1 1 100%;
     }
 
-    /* Same tap height for dropdowns as for text boxes */
-    select {
-        -webkit-appearance: none;
-        appearance: none;
+    /* Bigger tap height for dropdowns (styling is in FORM POLISH) */
+    select,
+    select.med-input,
+    .period-controls select {
         min-height: 44px;
-        padding: 8px 38px 8px 12px;
-        border: 2px solid #1b766c;
-        border-radius: 10px;
-        color: #222;
-        background-color: #fafafa;
-        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%231b766c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-        background-repeat: no-repeat;
-        background-position: right 12px center;
     }
 
     /* Tighter spacing between stacked sections */
@@ -1611,7 +1753,7 @@ body.nav-open .nav-toggle span:nth-child(3) { transform: translateY(-8px) rotate
 
 /* ---- Small phones ---- */
 @media (max-width: 380px) {
-    .button_links_collection > div {
+    .button_links_collection {
         grid-template-columns: 1fr;
     }
 

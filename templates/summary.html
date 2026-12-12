@@ -96,8 +96,41 @@
                 <h3>Personal Information</h3>
                 <div class="info-grid">
                     <p><strong>Name:</strong> {{ user_info.first_name }} {{ user_info.last_name }}</p>
+                    <p><strong>Date of Birth:</strong> {{ user_info.date_of_birth }}</p>
                     <p><strong>Email:</strong> {{ user_info.email }}</p>
                 </div>
+            </div>
+
+            <div class="summary-section">
+                <h3>Allergies</h3>
+                {% if allergies %}
+                <table class="summary-table">
+                    <thead>
+                        <tr>
+                            <th>Allergen</th>
+                            <th>Type</th>
+                            <th>Reaction</th>
+                            <th>Severity</th>
+                            <th>Notes</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for a in allergies %}
+                        <tr>
+                            <td><strong>{{ a.allergen }}</strong></td>
+                            <td>{{ a.allergy_type }}</td>
+                            <td>{{ a.reaction or '-' }}</td>
+                            <td>{% if a.severity %}<span class="severity-badge severity-{{ a.severity|lower }}">{{ a.severity }}</span>{% else %}Not recorded{% endif %}</td>
+                            <td>{{ a.notes or '-' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% elif no_known_allergies %}
+                <p><strong>No known allergies</strong></p>
+                {% else %}
+                <p class="no-data">Allergies not recorded. Add them on the <a href="/medications#allergies">Medications</a> page.</p>
+                {% endif %}
             </div>
 
             <div class="summary-section">
